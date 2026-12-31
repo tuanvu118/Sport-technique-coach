@@ -1,0 +1,5 @@
+[project]
+name = "sports-technique-coach"
+version = "0.1.0"
+description = "Visible-posture checks for introductory volleyball and basketball drills"
+requires-python = ">=3.10,<3.13"
