@@ -24,14 +24,17 @@ Chọn bài và pha **thủ công**, một người trong ảnh. Demo trước v
 Cần Python 3.10–3.12. Ví dụ khi máy có Python 3.11:
 
 ```powershell
-cd D:\K1_N4\PTHTTM\sports-technique-coach
+git clone https://github.com/tuanvu118/Sport-technique-coach.git
+cd Sport-technique-coach
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 Không copy môi trường từ dự án cũ. Cài thư viện có thể tải PyTorch dung lượng lớn; chưa tự cài trong đợt khởi tạo này. `models/yolov8n-pose.pt` đã có local, không cần lấy từ repo cũ lúc chạy.
 
-Khi clone từ GitHub, checkpoint và hai giáo trình gốc không đi kèm. Lấy checkpoint `yolov8n-pose.pt` từ [Ultralytics chính thức](https://github.com/ultralytics/assets/releases), đặt trong `models/` trước khi chạy. Nguồn và SHA-256 của bản local được ghi trong `models/provenance.json`. Giáo trình chỉ cần khi đối chiếu tiêu chí, không cần để chạy chương trình.
+Repository đã kèm checkpoint `models/yolov8n-pose.pt` và hai giáo trình `.doc` trong `references/`; clone bình thường là có các file này, không cần Git LFS hay truy cập dự án cũ. Nguồn và SHA-256 checkpoint được ghi trong `models/provenance.json`. Giáo trình chỉ cần khi đối chiếu tiêu chí, không cần để chạy chương trình. Môi trường Python và thư viện vẫn cần cài bằng lệnh trên; cần webcam hoặc video của bạn để chạy demo. Chưa kèm video mẫu.
+
+Trên Linux/macOS, tạo môi trường bằng `python3.11 -m venv .venv`, rồi dùng `.venv/bin/python` thay cho `.\\.venv\\Scripts\\python.exe` trong các lệnh. Cần môi trường desktop để hiển thị cửa sổ; khi xử lý file video không có màn hình, thêm `--no-window`.
 
 ## Chạy thử
 
@@ -67,4 +70,4 @@ Kiểm thử: `python -m unittest discover -s tests -v` (không cần cài Ultra
 3. Gán pha chuẩn bị/thực hiện/kết thúc và từng lỗi, thêm bóng/bàn tay nếu rubric cần.
 4. Đo từng lỗi và tỷ lệ từ chối khi ảnh không đủ; so video upload với camera. Chỉ fine-tune khi có nhãn đủ tốt.
 
-Việc trích dùng giáo trình/weights không chuyển quyền sở hữu. Không tự đưa giáo trình, video cá nhân hoặc model lên Git; xem nguồn trong `models/provenance.json`.
+Hai giáo trình được đưa vào theo yêu cầu của người cung cấp; quyền sở hữu vẫn thuộc tác giả/đơn vị phát hành, không mặc nhiên được cấp phép tái sử dụng hay phân phối tiếp. Checkpoint thuộc nguồn Ultralytics, xem `models/provenance.json` và [điều khoản upstream](https://github.com/ultralytics/ultralytics/blob/main/LICENSE). Không áp dụng một giấy phép chung cho giáo trình và checkpoint. Môi trường, cache, video cá nhân và báo cáo phiên không đưa lên Git.
