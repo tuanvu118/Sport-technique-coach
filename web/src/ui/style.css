@@ -108,7 +108,8 @@ blockquote { margin: 0.4rem 0; padding-left: 0.9rem; border-left: 2px solid var(
 .camera-top { top: 0; justify-content: space-between; } .camera-bottom { bottom: 0; justify-content: center; flex-wrap: wrap; }
 .camera-top button, .camera-bottom button { white-space: nowrap; }
 .camera-top button, .camera-bottom button:not(.button) { min-height: 44px; padding: 0 1rem; background: rgb(5 26 83 / 0.8); color: #fff; border: 1px solid rgb(255 255 255 / 0.4); font: inherit; font-weight: 600; cursor: pointer; }
-.big-message, .count { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; margin: 0; pointer-events: none; }
+.big-message, .count { position: absolute; inset: 0; display: grid; place-items: center; place-content: center; gap: 1rem; color: #fff; font-weight: 700; margin: 0; pointer-events: none; }
+.big-message progress { width: 220px; }
 .count { font-size: 34vmin; font-variant-numeric: tabular-nums; text-shadow: 0 0 24px #000; }
 .left { background: rgb(5 26 83 / 0.8); padding: 0.6rem 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .live { background: #fff; padding: 1.3rem; overflow: auto; }

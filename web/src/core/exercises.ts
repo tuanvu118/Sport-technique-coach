@@ -27,6 +27,8 @@ export type Exercise = {
   sport: 'Bóng chuyền' | 'Bóng rổ';
   name: string;
   summary: string;
+  /** Read aloud while the person takes position, so it must fit in the countdown. */
+  cue: string;
   steps: string[];
   mistakes: string[];
   /** Signal that rises once per repetition; null for a still pose. */
@@ -48,6 +50,7 @@ export const EXERCISES: Exercise[] = [
     sport: 'Bóng chuyền',
     name: 'Tư thế chuẩn bị',
     summary: 'Tư thế trung bình, tư thế cơ bản nhất khi chuyền bóng và đỡ phát bóng.',
+    cue: 'Một chân trước, một chân sau. Khuỵu gối, tay co trước ngực, giữ yên.',
     steps: [
       'Hai chân mở rộng bằng vai hoặc hơn vai, chân trước cách chân sau nửa bàn chân.',
       'Đầu gối gập khoảng 90° - 125°, gót sau hơi kiễng.',
@@ -108,6 +111,7 @@ export const EXERCISES: Exercise[] = [
     sport: 'Bóng chuyền',
     name: 'Đệm bóng hai tay',
     summary: 'Chuyền bóng thấp tay, dùng khi phòng thủ hàng dưới và đỡ bóng tầm thấp.',
+    cue: 'Khuỵu gối thấp. Hai tay duỗi thẳng, chắp lại, nâng lên ngang.',
     steps: [
       'Bước chân dài vào tầm bóng, khuỵu thấp, hạ vai.',
       'Hai cánh tay thẳng tự nhiên, hai bàn tay chắp lại.',
@@ -166,6 +170,7 @@ export const EXERCISES: Exercise[] = [
     sport: 'Bóng rổ',
     name: 'Chuyền hai tay trước ngực',
     summary: 'Cách chuyền cơ bản, nhanh và chính xác ở khoảng cách gần hay trung bình.',
+    cue: 'Khuỵu gối, tay trước bụng. Dồn người về trước, duỗi thẳng tay.',
     steps: [
       'Đứng chân trước chân sau, khoảng cách hai chân rộng bằng vai, gối khuỵu.',
       'Hai tay để trước bụng trên, cánh tay thả lỏng tự nhiên.',

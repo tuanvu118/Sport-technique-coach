@@ -7,6 +7,9 @@ const MIN_VISIBLE_SHARE = 0.5;
 const HOLD_SECONDS = 0.8;
 const HOLD_KNEE_RANGE = 14;
 const PHASE_HALF_WINDOW = 0.13;
+/** A peak counts as finished once the hands have stopped going further for this long, in seconds. */
+const PEAK_SETTLED = 0.25;
+const LATEST_HOLD_SECONDS = 3;
 
 const NUMERIC = ['yaw', 'knee', 'elbow', 'lean', 'armPitch', 'handHeight', 'reach', 'stagger',
   'weight', 'stanceWidth', 'wristGap'] as const;
@@ -104,7 +107,11 @@ function grade(criterion: Criterion, attempts: Attempt[], view: View): Criterion
   };
 }
 
-export function analyze(frames: Frame[], id: ExerciseId): AnalysisResult {
+/**
+ * Grades a recording. With `latest`, only the last finished repetition (or the pose of the last seconds) is graded,
+ * for spoken comments while the person is still moving; `repetitions` still counts all of them.
+ */
+export function analyze(frames: Frame[], id: ExerciseId, latest = false): AnalysisResult {
   const exercise = exerciseById(id);
   if (!exercise) throw new Error(`Unknown exercise: ${id}`);
   const refuse = (reason: string, view: View | null = null): AnalysisResult => ({
@@ -119,13 +126,20 @@ export function analyze(frames: Frame[], id: ExerciseId): AnalysisResult {
   const view = viewOf(median(items.map((m) => m.yaw))!, facing);
 
   let attempts: Attempt[] = [];
+  const end = items[items.length - 1].time;
   if (exercise.signal) attempts = findAttempts(items, exercise);
+  if (latest) attempts = attempts.filter((a) => a.peak.time <= end - PEAK_SETTLED);
   const repetitions = attempts.length;
+  if (latest && exercise.signal) {
+    if (!repetitions) return refuse('Chưa thấy động tác. Bạn hãy bắt đầu tập.', view);
+    attempts = attempts.slice(-1);
+  }
   if (!attempts.length) {
     if (id === 'basketball_chest') {
       return refuse('Chưa thấy động tác đẩy tay về trước. Bắt đầu với tay trước bụng rồi duỗi thẳng tay.', view);
     }
-    const hold = findHold(items, id === 'volleyball_ready' ? (m) => m.knee ?? 180 : (m) => -(m.reach ?? 0));
+    const held = latest ? items.filter((m) => m.time >= end - LATEST_HOLD_SECONDS) : items;
+    const hold = findHold(held, id === 'volleyball_ready' ? (m) => m.knee ?? 180 : (m) => -(m.reach ?? 0));
     if (!hold) return refuse('Chưa thấy tư thế được giữ yên. Giữ tư thế ít nhất 2 giây.', view);
     attempts = [{ prepare: hold, peak: hold }];
   }

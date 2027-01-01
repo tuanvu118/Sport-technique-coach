@@ -13,6 +13,7 @@ import { Result } from './Result';
 type State =
   | { step: 'guide'; error?: string }
   | { step: 'camera'; facing: Facing }
+  | { step: 'loading'; share: number }
   | { step: 'reading'; share: number }
   | { step: 'result'; result: AnalysisResult; image: string | null };
 
@@ -38,11 +39,11 @@ export function Practice({ exercise }: { exercise: Exercise }) {
   const readFile = async (file: File) => {
     const controller = new AbortController();
     abort.current = controller;
-    setState({ step: 'reading', share: 0 });
+    setState({ step: 'loading', share: 0 });
     let video: HTMLVideoElement | undefined;
     try {
       video = await loadVideo(file);
-      const engine = await createEngine('heavy');
+      const engine = await createEngine('heavy', (share) => { if (!controller.signal.aborted) setState({ step: 'loading', share }); });
       let frames: Frame[], seen: number, total: number;
       try {
         ({ frames, seen, total } = await readPoses(video, engine, (share) => setState({ step: 'reading', share }), controller.signal));
@@ -79,11 +80,11 @@ export function Practice({ exercise }: { exercise: Exercise }) {
           <button className="button" onClick={() => setState({ step: 'guide' })}>Tập lại</button>
         </>
       )}
-      {state.step === 'reading' && (
+      {(state.step === 'loading' || state.step === 'reading') && (
         <div className="reading" role="status">
-          <h2>{state.share ? 'Đang phân tích video' : 'Đang chuẩn bị'}</h2>
+          <h2>{state.step === 'reading' ? 'Đang phân tích video' : 'Đang tải'}</h2>
           <progress value={state.share || undefined} max={1} />
-          <p>{state.share ? `${Math.round(state.share * 100)}%` : 'Lần đầu cần tải khoảng 45 MB.'}</p>
+          <p>{Math.round(state.share * 100)}%</p>
           <button className="button ghost" onClick={() => { abort.current?.abort(); setState({ step: 'guide' }); }}>Hủy</button>
         </div>
       )}

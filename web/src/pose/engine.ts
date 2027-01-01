@@ -16,10 +16,39 @@ const height = (points: NormalizedLandmark[]) => {
   return Math.max(...ys) - Math.min(...ys);
 };
 
-export async function createEngine(model: ModelName): Promise<PoseEngine> {
-  const fileset = await FilesetResolver.forVisionTasks(url('mediapipe'));
-  const create = (delegate: 'GPU' | 'CPU', canvas?: HTMLCanvasElement) => PoseLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: url(`models/pose_landmarker_${model}.task`), delegate },
+/** Size of the unpacked wasm file, for when the server sends it compressed and the real total is unknown. */
+const WASM_BYTES = 13.8e6;
+
+async function download(path: string, onShare: (share: number) => void): Promise<Uint8Array<ArrayBuffer>> {
+  const response = await fetch(url(path));
+  if (!response.ok || !response.body) throw new Error(`${path}: HTTP ${response.status}`);
+  const total = response.headers.get('content-encoding') ? WASM_BYTES : Number(response.headers.get('content-length')) || WASM_BYTES;
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    parts.push(part.value);
+    size += part.value.length;
+    onShare(Math.min(1, size / total));
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
+
+/** `onProgress` gets 0 to 1 while the files are downloaded; they come from the device after the first time. */
+export async function createEngine(model: ModelName, onProgress: (share: number) => void = () => undefined): Promise<PoseEngine> {
+  const modelPath = `models/pose_landmarker_${model}.task`;
+  const shares = [0, 0];
+  const track = (i: number, weight: number) => (share: number) => { shares[i] = share * weight; onProgress(shares[0] + shares[1]); };
+  const wasmWeight = model === 'full' ? 0.3 : 0.1;
+  const [fileset, wasm, modelData] = await Promise.all([
+    FilesetResolver.forVisionTasks(url('mediapipe')),
+    download('mediapipe/vision_wasm_internal.wasm', track(0, wasmWeight)),
+    download(modelPath, track(1, 1 - wasmWeight)),
+  ]);
+  const wasmUrl = URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' }));
+  fileset.wasmBinaryPath = wasmUrl;
+  const create = (delegate: 'GPU' | 'CPU', modelAssetBuffer: Uint8Array, canvas?: HTMLCanvasElement) => PoseLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetBuffer, delegate },
     runningMode: 'VIDEO', numPoses: 2, canvas,
   });
   let closed = false, failures = 0;
@@ -30,15 +59,15 @@ export async function createEngine(model: ModelName): Promise<PoseEngine> {
     const old = landmarker;
     landmarker = null;
     try { old.close(); } catch { /* It is already broken. */ }
-    const next = await create('CPU');
+    const next = await create('CPU', await download(modelPath, () => undefined));
     if (closed) next.close(); else landmarker = next;
   };
   if (!lightMode()) {
     const canvas = document.createElement('canvas');
     canvas.addEventListener('webglcontextlost', () => { void useCpu().catch(console.error); });
-    landmarker = await create('GPU', canvas).catch(() => null);
+    landmarker = await create('GPU', modelData.slice(), canvas).catch(() => null);
   }
-  landmarker ??= await create('CPU');
+  landmarker ??= await create('CPU', modelData);
   return {
     detect(source, time, aspect) {
       if (!landmarker) return null;
@@ -64,6 +93,6 @@ export async function createEngine(model: ModelName): Promise<PoseEngine> {
         })),
       };
     },
-    close: () => { closed = true; landmarker?.close(); landmarker = null; },
+    close: () => { closed = true; landmarker?.close(); landmarker = null; URL.revokeObjectURL(wasmUrl); },
   };
 }

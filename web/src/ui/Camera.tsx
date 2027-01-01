@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { analyze } from '../core/analyze';
+import { createCoach, introduction, summary } from '../core/coach';
 import type { Exercise } from '../core/exercises';
 import type { AnalysisResult, CriterionResult, Frame } from '../core/types';
 import { drawPose } from '../pose/draw';
 import { createEngine, type PoseEngine } from '../pose/engine';
 import { lightMode, markCamera } from '../pose/recovery';
 import { SAMPLE_FPS, snapshot } from '../pose/video';
+import { canSpeakVietnamese, speak } from './voice';
 
 const COUNTDOWN = 8;
 const RECORD_SECONDS = 20;
 const LIVE_SECONDS = 8;
-const SPEAK_EVERY = 5000;
 const STALLED_AFTER = 3000;
 
-type Phase = { name: 'loading' } | { name: 'ready' } | { name: 'countdown'; left: number } | { name: 'recording'; left: number };
+type Phase = { name: 'loading'; percent?: number } | { name: 'ready' } | { name: 'countdown'; left: number } | { name: 'recording'; left: number };
 
 function cameraError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : '';
@@ -22,14 +23,6 @@ function cameraError(error: unknown): string {
   if (name === 'NotFoundError') return 'Không tìm thấy camera trên thiết bị này.';
   if (name === 'NotReadableError') return 'Camera đang được ứng dụng khác sử dụng.';
   return 'Không mở được camera. Bạn có thể tải video lên.';
-}
-
-function speak(text: string) {
-  if (!('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const message = new SpeechSynthesisUtterance(text);
-  message.lang = 'vi-VN';
-  speechSynthesis.speak(message);
 }
 
 export type Facing = 'environment' | 'user';
@@ -61,8 +54,9 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
     let lock: WakeLockSentinel | undefined;
     let frames: Frame[] = [];
     let pictures: { time: number; url: string }[] = [];
+    let coach: ReturnType<typeof createCoach> | undefined;
     let lastPlayed = -1, lastMoved = performance.now();
-    let lastSample = 0, lastLive = 0, lastSpoken = 0, lastPicture = 0, recording = false, sampled = 0;
+    let lastSample = 0, lastLive = 0, lastPicture = 0, sampled = 0;
     clock.current = { start: null, end: 0 };
     setPhase({ name: 'loading' });
 
@@ -74,7 +68,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       const time = result.keyTime ?? 0;
       const picture = pictures.length
         ? pictures.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a)).url : null;
-      if (voiceOn.current) speak(result.status === 'ok' ? `Đã chấm xong. Bạn đạt ${result.score} phần trăm.` : result.reason);
+      if (voiceOn.current) speak(summary(result));
       callbacks.current.onDone(result, picture);
     };
 
@@ -114,7 +108,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       const { start, end } = clock.current;
       if (start === null) return;
       if (now < start) { setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) }); return; }
-      if (!recording) { recording = true; if (voiceOn.current) speak('Bắt đầu'); }
+      if (!coach) { coach = createCoach(exercise, now); if (voiceOn.current) speak('Bắt đầu'); }
       if (now >= end) { stopped = true; cancelAnimationFrame(request); finish(); return; }
       setPhase({ name: 'recording', left: Math.ceil((end - now) / 1000) });
       sampled += 1;
@@ -127,10 +121,11 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       }
       if (now - lastLive > 600) {
         lastLive = now;
+        const inView = frames.length > 0 && now / 1000 - frames[frames.length - 1].time < 1.5;
         const result = analyze(frames.filter((f) => f.time > now / 1000 - LIVE_SECONDS), exercise.id);
         setLive(result);
-        const wrong = result.criteria.find((c) => c.verdict === 'fail');
-        if (voiceOn.current && wrong && now - lastSpoken > SPEAK_EVERY) { lastSpoken = now; speak(wrong.advice); }
+        const words = coach.next(analyze(inView ? frames : [], exercise.id, true), now);
+        if (voiceOn.current && words) speak(words);
       }
     };
 
@@ -150,7 +145,10 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
         return;
       }
       try {
-        const loaded = await createEngine('full');
+        const loaded = await createEngine('full', (share) => {
+          const percent = Math.round(share * 100);
+          if (!stopped) setPhase((p) => (p.name === 'loading' && p.percent !== percent ? { name: 'loading', percent } : p));
+        });
         if (stopped) return loaded.close();
         engine = loaded;
       } catch (error) {
@@ -182,7 +180,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
     const start = performance.now() + COUNTDOWN * 1000;
     clock.current = { start, end: start + RECORD_SECONDS * 1000 };
     // Speaking inside the tap also unlocks sound on iPhone.
-    if (voice) speak(`Vào vị trí. Bắt đầu sau ${COUNTDOWN} giây.`);
+    if (voice) speak(introduction(exercise));
   };
   const stopEarly = () => { clock.current.end = performance.now(); };
   const shown: CriterionResult[] = live?.criteria.filter((c) => c.verdict !== 'unclear') ?? [];
@@ -199,7 +197,12 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
           <strong>{exercise.name}</strong>
           <button aria-pressed={voice} onClick={() => setVoice(!voice)}>{voice ? 'Tắt tiếng' : 'Bật tiếng'}</button>
         </div>
-        {phase.name === 'loading' && <p className="big-message" role="status">Đang mở camera...</p>}
+        {phase.name === 'loading' && (
+          <div className="big-message" role="status">
+            {phase.percent === undefined ? 'Đang mở camera...' : phase.percent < 100 ? `Đang tải ${phase.percent}%` : 'Đang chuẩn bị...'}
+            {phase.percent !== undefined && <progress value={phase.percent} max={100} />}
+          </div>
+        )}
         {phase.name === 'countdown' && <p className="count">{phase.left}</p>}
         <div className="camera-bottom">
           {phase.name === 'ready' && (
@@ -216,6 +219,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       <aside className="live" aria-live="off">
         <h2>Nhận xét trực tiếp</h2>
         {phase.name !== 'recording' && <p>Đặt máy quay ngang người, thấy từ đầu đến bàn chân, rồi bấm bắt đầu.</p>}
+        {phase.name === 'ready' && voice && !canSpeakVietnamese() && <p className="hint">Máy này chưa có giọng đọc tiếng Việt nên có thể không nghe được hướng dẫn.</p>}
         {phase.name === 'recording' && !shown.length && <p>{live?.reason || 'Đang theo dõi động tác...'}</p>}
         <ul>{shown.map((c) => <li key={c.id} className={c.verdict}><b>{c.title}</b>{c.advice && <span>{c.advice}</span>}</li>)}</ul>
       </aside>
