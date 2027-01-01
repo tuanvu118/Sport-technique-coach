@@ -105,7 +105,8 @@ blockquote { margin: 0.4rem 0; padding-left: 0.9rem; border-left: 2px solid var(
 .feed { position: absolute; inset: 0; } .mirrored { transform: scaleX(-1); }
 .feed video, .feed canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .camera-top, .camera-bottom { position: absolute; inset-inline: 0; display: flex; align-items: center; gap: 0.8rem; padding: 0.9rem; color: #fff; }
-.camera-top { top: 0; justify-content: space-between; } .camera-bottom { bottom: 0; justify-content: center; }
+.camera-top { top: 0; justify-content: space-between; } .camera-bottom { bottom: 0; justify-content: center; flex-wrap: wrap; }
+.camera-top button, .camera-bottom button { white-space: nowrap; }
 .camera-top button, .camera-bottom button:not(.button) { min-height: 44px; padding: 0 1rem; background: rgb(5 26 83 / 0.8); color: #fff; border: 1px solid rgb(255 255 255 / 0.4); font: inherit; font-weight: 600; cursor: pointer; }
 .big-message, .count { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; margin: 0; pointer-events: none; }
 .count { font-size: 34vmin; font-variant-numeric: tabular-nums; text-shadow: 0 0 24px #000; }

@@ -5,16 +5,19 @@ import type { AnalysisResult, Frame } from '../core/types';
 import { createEngine } from '../pose/engine';
 import { wasKilled } from '../pose/recovery';
 import { loadVideo, MAX_SECONDS, readPoses, snapshotAt } from '../pose/video';
-import { CameraView } from './Camera';
+import { CameraView, type Facing } from './Camera';
 import { Figure } from './Figure';
 import { saveSession } from './history';
 import { Result } from './Result';
 
 type State =
   | { step: 'guide'; error?: string }
-  | { step: 'camera' }
+  | { step: 'camera'; facing: Facing }
   | { step: 'reading'; share: number }
   | { step: 'result'; result: AnalysisResult; image: string | null };
+
+/** Phones and tablets have a front and a back camera; a computer usually has one webcam. */
+const isTouch = () => matchMedia('(pointer: coarse)').matches;
 
 export function Practice({ exercise }: { exercise: Exercise }) {
   const [state, setState] = useState<State>(() => ({
@@ -65,7 +68,7 @@ export function Practice({ exercise }: { exercise: Exercise }) {
   };
 
   if (state.step === 'camera') {
-    return <CameraView exercise={exercise} onDone={finish} onCancel={(error) => setState({ step: 'guide', error })} />;
+    return <CameraView exercise={exercise} startFacing={state.facing} onDone={finish} onCancel={(error) => setState({ step: 'guide', error })} />;
   }
   return (
     <section className="section wrap">
@@ -92,7 +95,14 @@ export function Practice({ exercise }: { exercise: Exercise }) {
             <p className="lead">{exercise.summary}</p>
             {state.error && <p className="notice" role="alert">{state.error}</p>}
             <div className="actions">
-              <button className="button" onClick={() => setState({ step: 'camera' })}>Mở camera</button>
+              {isTouch() ? (
+                <>
+                  <button className="button" onClick={() => setState({ step: 'camera', facing: 'environment' })}>Mở camera sau</button>
+                  <button className="button" onClick={() => setState({ step: 'camera', facing: 'user' })}>Mở camera trước</button>
+                </>
+              ) : (
+                <button className="button" onClick={() => setState({ step: 'camera', facing: 'user' })}>Mở camera</button>
+              )}
               <label className="button ghost">
                 Tải video lên
                 <input type="file" accept="video/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) void readFile(f); }} />

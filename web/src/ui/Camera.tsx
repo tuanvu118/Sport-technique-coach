@@ -32,14 +32,17 @@ function speak(text: string) {
   speechSynthesis.speak(message);
 }
 
-export function CameraView({ exercise, onDone, onCancel }: {
+export type Facing = 'environment' | 'user';
+
+export function CameraView({ exercise, startFacing, onDone, onCancel }: {
   exercise: Exercise;
+  startFacing: Facing;
   onDone: (result: AnalysisResult, image: string | null) => void;
   onCancel: (error?: string) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const [facing, setFacing] = useState<'environment' | 'user'>('environment');
+  const [facing, setFacing] = useState<Facing>(startFacing);
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [live, setLive] = useState<AnalysisResult | null>(null);
   const [voice, setVoice] = useState(true);
@@ -200,10 +203,12 @@ export function CameraView({ exercise, onDone, onCancel }: {
         {phase.name === 'countdown' && <p className="count">{phase.left}</p>}
         <div className="camera-bottom">
           {phase.name === 'ready' && (
-            <>
-              <button className="button" onClick={begin}>Bắt đầu sau {COUNTDOWN} giây</button>
-              <button onClick={() => setFacing(facing === 'user' ? 'environment' : 'user')}>Đổi camera</button>
-            </>
+            <button className="button" onClick={begin}>Bắt đầu sau {COUNTDOWN} giây</button>
+          )}
+          {(phase.name === 'loading' || phase.name === 'ready') && (
+            <button onClick={() => setFacing(facing === 'user' ? 'environment' : 'user')}>
+              {facing === 'user' ? 'Dùng camera sau' : 'Dùng camera trước'}
+            </button>
           )}
           {phase.name === 'recording' && <><span className="left">Còn {phase.left} giây</span><button className="button" onClick={stopEarly}>Chấm ngay</button></>}
         </div>
