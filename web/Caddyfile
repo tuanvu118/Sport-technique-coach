@@ -1,0 +1,16 @@
+# SITE_ADDRESS is a domain that points to this machine; Caddy then gets the HTTPS certificate by itself.
+# Phones only allow the camera on HTTPS. Without a domain use <ip-with-dashes>.sslip.io, e.g. 203-0-113-7.sslip.io
+{$SITE_ADDRESS:":80"} {
+	root * /srv
+	encode zstd gzip
+	@large path /models/* /mediapipe/* /assets/*
+	header @large Cache-Control "public, max-age=604800"
+	@fresh path / /index.html /sw.js /manifest.webmanifest
+	header @fresh Cache-Control "no-cache"
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+	}
+	file_server
+}

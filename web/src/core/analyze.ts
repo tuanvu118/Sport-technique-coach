@@ -1,0 +1,144 @@
+import { exerciseById, type Criterion, type Exercise } from './exercises';
+import { measure, median, viewOf, type Measures } from './measure';
+import type { AnalysisResult, CriterionResult, ExerciseId, Frame, Verdict, View } from './types';
+
+const MIN_FRAMES = 8;
+const MIN_VISIBLE_SHARE = 0.5;
+const HOLD_SECONDS = 0.8;
+const HOLD_KNEE_RANGE = 14;
+const PHASE_HALF_WINDOW = 0.13;
+
+const NUMERIC = ['yaw', 'knee', 'elbow', 'lean', 'armPitch', 'handHeight', 'reach', 'stagger',
+  'weight', 'stanceWidth', 'wristGap'] as const;
+
+/** Median of every measurement; a value seen in under half of the frames is dropped. */
+function summarise(items: Measures[]): Measures {
+  const result = { ...items[items.length >> 1] };
+  for (const key of NUMERIC) {
+    const known = items.map((m) => m[key]).filter((v): v is number => v !== null);
+    (result as Record<string, unknown>)[key] = known.length * 2 >= items.length ? median(known) : null;
+  }
+  result.yaw ??= 0;
+  return result;
+}
+
+const around = (items: Measures[], time: number, half: number) =>
+  items.filter((m) => Math.abs(m.time - time) <= half + 1e-6);
+
+type Attempt = { prepare: Measures; peak: Measures };
+
+/** Low-to-high swings of the signal that are at least `prominence` tall. */
+export function findSwings(values: { time: number; value: number }[], prominence: number) {
+  const swings: { low: number; high: number }[] = [];
+  if (!values.length) return swings;
+  let low = values[0];
+  let high = values[0];
+  let rising = false;
+  for (const point of values) {
+    if (rising) {
+      if (point.value > high.value) high = point;
+      else if (high.value - point.value >= prominence) {
+        swings.push({ low: low.time, high: high.time });
+        rising = false;
+        low = point;
+      }
+    } else if (point.value <= low.value) low = point;
+    else if (point.value - low.value >= prominence) {
+      rising = true;
+      high = point;
+    }
+  }
+  if (rising) swings.push({ low: low.time, high: high.time });
+  return swings;
+}
+
+function findAttempts(items: Measures[], exercise: Exercise): Attempt[] {
+  const values = items.flatMap((m) => {
+    const near = around(items, m.time, PHASE_HALF_WINDOW)
+      .map((n) => exercise.signal!(n)).filter((v): v is number => v !== null);
+    const value = median(near);
+    return value === null ? [] : [{ time: m.time, value }];
+  });
+  return findSwings(values, exercise.prominence).map(({ low, high }) => ({
+    prepare: summarise(around(items, low, PHASE_HALF_WINDOW)),
+    peak: summarise(around(items, high, PHASE_HALF_WINDOW)),
+  }));
+}
+
+/** The still moment to grade: the most bent knees, or the furthest hands for a held platform. */
+function findHold(items: Measures[], rank: (m: Measures) => number): Measures | null {
+  let best: Measures | null = null;
+  for (const first of items) {
+    const window = items.filter((m) => m.time >= first.time && m.time <= first.time + HOLD_SECONDS + 1e-6);
+    if (window[window.length - 1].time - first.time < HOLD_SECONDS * 0.8 || window.length < 4) continue;
+    const knees = window.map((m) => m.knee).filter((v): v is number => v !== null);
+    if (knees.length && Math.max(...knees) - Math.min(...knees) > HOLD_KNEE_RANGE) continue;
+    const summary = summarise(window);
+    if (!best || rank(summary) < rank(best)) best = summary;
+  }
+  return best;
+}
+
+const format = (value: number, unit: Criterion['unit']) =>
+  unit === '°' || unit === '%' ? `${Math.round(value)}${unit}` : `${value.toFixed(1).replace('.', ',')} ${unit}`;
+
+function grade(criterion: Criterion, attempts: Attempt[], view: View): CriterionResult {
+  const values = attempts
+    .map((a) => criterion.value(criterion.phase === 'prepare' ? a.prepare : a.peak, a.prepare))
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const value = criterion.views.includes(view) ? median(values) : null;
+  let verdict: Verdict = 'unclear';
+  let advice = criterion.views.includes(view)
+    ? 'Chưa nhìn rõ phần cơ thể này. Lùi camera để thấy đủ người.'
+    : view === 'side' ? 'Cần quay từ phía trước hoặc chếch để chấm.' : 'Cần quay ngang người để chấm.';
+  if (value !== null) {
+    const low = value < criterion.min - criterion.tolerance;
+    const high = value > criterion.max + criterion.tolerance;
+    verdict = low || high ? 'fail' : 'pass';
+    advice = low ? criterion.tooLow : high ? criterion.tooHigh : '';
+  }
+  return {
+    id: criterion.id, title: criterion.title, verdict, advice,
+    measured: value === null ? null : format(value, criterion.unit),
+    target: criterion.target, source: criterion.source, quote: criterion.quote, page: criterion.page,
+  };
+}
+
+export function analyze(frames: Frame[], id: ExerciseId): AnalysisResult {
+  const exercise = exerciseById(id);
+  if (!exercise) throw new Error(`Unknown exercise: ${id}`);
+  const refuse = (reason: string, view: View | null = null): AnalysisResult => ({
+    exercise: id, status: 'insufficient', reason, view, repetitions: 0, score: null, criteria: [], keyTime: null,
+  });
+
+  const items = frames.map(measure).filter((m): m is Measures => m !== null);
+  if (items.length < MIN_FRAMES || items.length < frames.length * MIN_VISIBLE_SHARE) {
+    return refuse('Không thấy rõ toàn thân người tập. Lùi camera để thấy từ đầu đến bàn chân.');
+  }
+  const facing = items.filter((m) => m.facesCamera).length * 2 >= items.length;
+  const view = viewOf(median(items.map((m) => m.yaw))!, facing);
+
+  let attempts: Attempt[] = [];
+  if (exercise.signal) attempts = findAttempts(items, exercise);
+  const repetitions = attempts.length;
+  if (!attempts.length) {
+    if (id === 'basketball_chest') {
+      return refuse('Chưa thấy động tác đẩy tay về trước. Bắt đầu với tay trước bụng rồi duỗi thẳng tay.', view);
+    }
+    const hold = findHold(items, id === 'volleyball_ready' ? (m) => m.knee ?? 180 : (m) => -(m.reach ?? 0));
+    if (!hold) return refuse('Chưa thấy tư thế được giữ yên. Giữ tư thế ít nhất 2 giây.', view);
+    attempts = [{ prepare: hold, peak: hold }];
+  }
+
+  const criteria = exercise.criteria.map((c) => grade(c, attempts, view));
+  const graded = criteria.filter((c) => c.verdict !== 'unclear');
+  // A score from a few leftover criteria would look like a verdict on the whole technique.
+  if (graded.length * 2 < criteria.length) {
+    return { ...refuse('Góc quay này không đủ để chấm. Hãy đặt camera vuông góc với người tập.', view), criteria };
+  }
+  return {
+    exercise: id, status: 'ok', reason: '', view, repetitions, criteria,
+    score: Math.round((graded.filter((c) => c.verdict === 'pass').length / graded.length) * 100),
+    keyTime: attempts[attempts.length >> 1].peak.time,
+  };
+}

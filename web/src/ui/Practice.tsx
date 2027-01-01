@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState } from 'react';
+import { analyze } from '../core/analyze';
+import type { Exercise } from '../core/exercises';
+import type { AnalysisResult, Frame } from '../core/types';
+import { createEngine } from '../pose/engine';
+import { loadVideo, MAX_SECONDS, readPoses, snapshotAt } from '../pose/video';
+import { CameraView } from './Camera';
+import { Figure } from './Figure';
+import { saveSession } from './history';
+import { Result } from './Result';
+
+type State =
+  | { step: 'guide'; error?: string }
+  | { step: 'camera' }
+  | { step: 'reading'; share: number }
+  | { step: 'result'; result: AnalysisResult; image: string | null };
+
+export function Practice({ exercise }: { exercise: Exercise }) {
+  const [state, setState] = useState<State>({ step: 'guide' });
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
+
+  const finish = (result: AnalysisResult, image: string | null) => {
+    if (result.status === 'ok') {
+      saveSession({ id: Date.now().toString(36), at: new Date().toISOString(), result, image });
+    }
+    setState({ step: 'result', result, image });
+    scrollTo(0, 0);
+  };
+
+  const readFile = async (file: File) => {
+    const controller = new AbortController();
+    abort.current = controller;
+    setState({ step: 'reading', share: 0 });
+    let video: HTMLVideoElement | undefined;
+    try {
+      video = await loadVideo(file);
+      const engine = await createEngine('heavy');
+      let frames: Frame[], seen: number, total: number;
+      try {
+        ({ frames, seen, total } = await readPoses(video, engine, (share) => setState({ step: 'reading', share }), controller.signal));
+      } finally {
+        engine.close();
+      }
+      const result = analyze(frames, exercise.id);
+      if (seen * 2 < total && result.status === 'ok') {
+        Object.assign(result, {
+          status: 'insufficient', score: null,
+          reason: 'Hơn nửa video không thấy người tập. Cắt bớt video hoặc quay lại với toàn thân trong khung hình.',
+        });
+      }
+      const image = frames.length ? await snapshotAt(video, frames, result.keyTime ?? frames[frames.length >> 1].time) : null;
+      if (!controller.signal.aborted) finish(result, image);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      console.error(error);
+      setState({ step: 'guide', error: error instanceof Error ? error.message : 'Không đọc được video.' });
+    } finally {
+      if (video) URL.revokeObjectURL(video.src);
+    }
+  };
+
+  if (state.step === 'camera') {
+    return <CameraView exercise={exercise} onDone={finish} onCancel={(error) => setState({ step: 'guide', error })} />;
+  }
+  return (
+    <section className="section wrap">
+      <a className="back" href="#/bai-tap">Tất cả bài tập</a>
+      {state.step === 'result' && (
+        <>
+          <Result result={state.result} image={state.image} />
+          <button className="button" onClick={() => setState({ step: 'guide' })}>Tập lại</button>
+        </>
+      )}
+      {state.step === 'reading' && (
+        <div className="reading" role="status">
+          <h2>{state.share ? 'Đang phân tích video' : 'Đang chuẩn bị'}</h2>
+          <progress value={state.share || undefined} max={1} />
+          <p>{state.share ? `${Math.round(state.share * 100)}%` : 'Lần đầu cần tải khoảng 45 MB.'}</p>
+          <button className="button ghost" onClick={() => { abort.current?.abort(); setState({ step: 'guide' }); }}>Hủy</button>
+        </div>
+      )}
+      {state.step === 'guide' && (
+        <div className="guide">
+          <div>
+            <span className="tag">{exercise.sport}</span>
+            <h1>{exercise.name}</h1>
+            <p className="lead">{exercise.summary}</p>
+            {state.error && <p className="notice" role="alert">{state.error}</p>}
+            <div className="actions">
+              <button className="button" onClick={() => setState({ step: 'camera' })}>Mở camera</button>
+              <label className="button ghost">
+                Tải video lên
+                <input type="file" accept="video/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) void readFile(f); }} />
+              </label>
+            </div>
+            <p className="hint">Chấm tối đa {MAX_SECONDS} giây đầu của video.</p>
+            <h2>Cách thực hiện</h2>
+            <ol>{exercise.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+            {exercise.mistakes.length > 0 && <><h2>Lỗi thường gặp</h2><ul>{exercise.mistakes.map((m) => <li key={m}>{m}</li>)}</ul></>}
+          </div>
+          <aside className="placement">
+            <Figure id={exercise.id} moving />
+            <h2>Đặt điện thoại</h2>
+            <ul>
+              <li>Quay <b>ngang người</b>: camera vuông góc với hướng bạn nhìn.</li>
+              <li>Cách 2,5 - 4 m, cao ngang hông, giữ máy thẳng.</li>
+              <li>Thấy rõ từ đầu đến bàn chân, chỉ một người trong khung hình.</li>
+            </ul>
+          </aside>
+        </div>
+      )}
+    </section>
+  );
+}

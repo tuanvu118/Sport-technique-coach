@@ -13,7 +13,16 @@ Tư thế chuẩn bị bóng chuyền có chân rộng bằng hoặc hơn vai, c
 
 Các tiêu chí về ngón tay, tiếp xúc bóng, lực, trọng tâm thật hoặc đường bóng **không được suy ra chắc chắn từ 17 khớp COCO 2D**. Không đổi nhãn “khớp tư thế mẫu” thành “đúng kỹ thuật toàn bộ”.
 
-## Ngưỡng prototype do kỹ sư đề xuất, chưa được giảng viên duyệt
+## Tiêu chí của bản web
+
+Nguồn duy nhất là `web/src/core/exercises.ts`; mỗi tiêu chí có câu trích, số trang và loại ngưỡng:
+
+- **Số có trong sách** (`textbook`): góc gối 90-125 độ (bóng chuyền, trang 40), chân trước cách chân sau nửa bàn chân (trang 41), chân rộng bằng hoặc hơn vai (trang 40).
+- **Dự án tự đặt** (`derived`): sách chỉ mô tả bằng lời, ví dụ "tay thẳng tự nhiên", "gần như song song với mặt sân", "gối khuỵu". Cần đối chiếu lại bằng video thật.
+
+Hình 8 của giáo trình bóng rổ (trang 23) được mô hình đọc và đưa vào kiểm thử: chuỗi hình mẫu này phải đạt cả 6 tiêu chí. Hai bài bóng chuyền chưa có đối chứng tương tự, vì mô hình không nhận ra người trong hình 1.
+
+## Ngưỡng của bản Python ban đầu, do kỹ sư đề xuất, chưa được giảng viên duyệt
 
 | Bài/pha | Điều kiện thử nghiệm | Lý do/giới hạn |
 |---|---|---|

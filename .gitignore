@@ -6,3 +6,8 @@ data/*
 outputs/*
 models/*.pt
 !models/yolov8n-pose.pt
+
+node_modules/
+web/dist/
+web/public/mediapipe/
+web/public/models/

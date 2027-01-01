@@ -1,8 +1,55 @@
 # Sports Technique Coach
 
-Dự án độc lập kiểm tra một số tiêu chí tư thế trong bóng chuyền và bóng rổ. Không import hoặc cần chạy FightWatch. Đây là nền tảng demo, **chưa phải hệ thống chấm đúng/sai toàn bộ kỹ thuật**.
+Web nhận xét tư thế bóng chuyền, bóng rổ bằng camera hoặc video, cài được lên điện thoại như một app. Kết quả chỉ xét **tư thế nhìn thấy được** theo giáo trình, không chấm bóng, lực tay hay ngón tay.
 
-## Ba nội dung khởi đầu
+## Web (bản chính, thư mục `web/`)
+
+Cần Node.js 20 trở lên. Lần chạy đầu tự tải mô hình MediaPipe (khoảng 40 MB) và kiểm tra SHA-256.
+
+```powershell
+cd web
+npm install
+npm run dev      # mở http://localhost:5173
+npm test         # kiểm thử phần chấm, không cần camera
+npm run build    # tạo web/dist
+```
+
+| Phần | File |
+|---|---|
+| Tiêu chí, ngưỡng, câu trích giáo trình | `web/src/core/exercises.ts` |
+| Đo góc, nhận góc quay | `web/src/core/measure.ts` |
+| Tách lần thực hiện, chấm | `web/src/core/analyze.ts` |
+| Mô hình MediaPipe, đọc video | `web/src/pose/` |
+| Giao diện | `web/src/ui/` |
+
+Video được phân tích ngay trong trình duyệt, không gửi lên máy chủ. Lịch sử lưu trên từng thiết bị.
+
+### Cách quay
+
+Đặt điện thoại **vuông góc với hướng người tập nhìn**, cách 2,5 - 4 m, cao ngang hông, giữ thẳng máy, thấy từ đầu đến bàn chân, chỉ một người. Góc chếch vẫn chấm được; góc trước và sau không đủ để ra điểm.
+
+### Đưa lên máy ảo
+
+Máy ảo cần Docker, mở cổng 80 và 443. Camera điện thoại chỉ chạy trên HTTPS; Caddy tự xin chứng chỉ khi có tên miền trỏ về máy. Chưa có tên miền thì dùng `<ip-viết-bằng-gạch>.sslip.io`.
+
+```bash
+cd web
+SITE_ADDRESS=ten-mien-cua-ban docker compose up -d --build
+```
+
+Trên điện thoại: mở link, vào mục **Cài app** để xem cách cài trên iPhone và Android.
+
+### Tự động kiểm tra và triển khai (GitHub Actions)
+
+Mỗi lần push, [ci-cd.yml](.github/workflows/ci-cd.yml) chạy test và build. Nếu là nhánh `main` và mọi thứ đạt, nó gửi thư mục `web/` lên máy ảo và cập nhật https://sport.ptit.cloud. Bản mới không trả lời thì máy ảo tự quay về bản trước.
+
+Lần đầu cần cài [deploy.sh](deploy/deploy.sh) vào `/opt/sportcoach/` trên máy ảo, tạo SSH key riêng chỉ được chạy script này, rồi lưu private key vào secret `DEPLOY_KEY` của repo. Sửa `deploy.sh` thì phải chép lại bằng tay.
+
+## Bản thử đầu tiên (Python, giữ lại để so sánh)
+
+Bản dòng lệnh dùng YOLOv8n-pose 2D. Bản này chấm sai góc gối khi quay từ phía trước; không dùng cho demo.
+
+### Ba nội dung khởi đầu
 
 | Nội dung từ giáo trình | Prototype kiểm tra | Chưa kiểm tra |
 |---|---|---|
@@ -12,14 +59,14 @@ Dự án độc lập kiểm tra một số tiêu chí tư thế trong bóng chu
 
 Chọn bài và pha **thủ công**, một người trong ảnh. Demo trước với mô phỏng không bóng, camera cố định trước người/hơi chếch, thấy đủ chân/tay; không coi mô phỏng là đã đạt kỹ thuật có bóng. Góc quay sai hoặc khớp thiếu phải thu lại video thay vì hạ ngưỡng tùy tiện.
 
-## Core được tái sử dụng
+### Core được tái sử dụng
 
 - Chỉ sao chép checkpoint pretrained `YOLOv8n-pose` từ dự án cũ: tìm 17 khớp cơ thể.
 - Phần đánh giá tư thế và giữ kết quả ổn định là code mới, chỉ phụ thuộc thư viện chuẩn ở lớp đánh giá.
 - Không mang SlowOnly/Faster R-CNN, head đánh/chạy/ngã/vật, LSTM, extension vũ khí, notebook cũ, log, video hay `.venv` sang.
 - Checkpoint pose chưa được fine-tune cho thể dục và **không tự biết động tác đúng/sai**.
 
-## Cài riêng
+### Cài riêng
 
 Cần Python 3.10–3.12. Ví dụ khi máy có Python 3.11:
 
@@ -36,7 +83,7 @@ Repository đã kèm checkpoint `models/yolov8n-pose.pt` và hai giáo trình `.
 
 Trên Linux/macOS, tạo môi trường bằng `python3.11 -m venv .venv`, rồi dùng `.venv/bin/python` thay cho `.\\.venv\\Scripts\\python.exe` trong các lệnh. Cần môi trường desktop để hiển thị cửa sổ; khi xử lý file video không có màn hình, thêm `--no-window`.
 
-## Chạy thử
+### Chạy thử
 
 ```powershell
 .\.venv\Scripts\python.exe -m sportcoach.cli --exercise volleyball_ready --source 0
@@ -44,11 +91,11 @@ Trên Linux/macOS, tạo môi trường bằng `python3.11 -m venv .venv`, rồi
 .\.venv\Scripts\python.exe -m sportcoach.cli --exercise basketball_chest --phase prepare --source 0
 ```
 
-Nhấn Q để dừng. `--phase extend` thử riêng pha duỗi tay chuyền trước ngực. Có thể thêm `--device cuda:0` sau khi môi trường CUDA tương thích; CPU là mặc định. Không tự mở camera khi import/chạy test. Chưa có giao diện web hay pipeline đồng bộ AI/video riêng ở bản khởi tạo.
+Nhấn Q để dừng. `--phase extend` thử riêng pha duỗi tay chuyền trước ngực. Có thể thêm `--device cuda:0` sau khi môi trường CUDA tương thích; CPU là mặc định. Không tự mở camera khi import/chạy test.
 
 Kết quả: `posture_matches_prototype` (khớp tiêu chí thử nghiệm), `needs_adjustment` (tiêu chí chưa khớp), `insufficient` (thiếu khớp/nhiều người/không thấy người), `collecting_posture` (chờ kết quả ổn định). Chỉ lưu thay đổi trạng thái vào `outputs/session_*.json`, không tự ghi video.
 
-## Cấu trúc gọn
+### Cấu trúc gọn
 
 ```text
 sportcoach/       # pose.py, assessment.py, cli.py

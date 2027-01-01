@@ -1,0 +1,189 @@
+import { useEffect, useRef, useState } from 'react';
+import { analyze } from '../core/analyze';
+import type { Exercise } from '../core/exercises';
+import type { AnalysisResult, CriterionResult, Frame } from '../core/types';
+import { drawPose } from '../pose/draw';
+import { createEngine, type PoseEngine } from '../pose/engine';
+import { SAMPLE_FPS, snapshot } from '../pose/video';
+
+const COUNTDOWN = 8;
+const RECORD_SECONDS = 20;
+const LIVE_SECONDS = 8;
+const SPEAK_EVERY = 5000;
+
+type Phase = { name: 'loading' } | { name: 'ready' } | { name: 'countdown'; left: number } | { name: 'recording'; left: number };
+
+function cameraError(error: unknown): string {
+  const name = error instanceof DOMException ? error.name : '';
+  if (!navigator.mediaDevices) return 'Camera chỉ hoạt động khi mở trang bằng HTTPS.';
+  if (name === 'NotAllowedError') return 'Bạn chưa cho phép dùng camera. Mở quyền camera trong trình duyệt rồi thử lại.';
+  if (name === 'NotFoundError') return 'Không tìm thấy camera trên thiết bị này.';
+  if (name === 'NotReadableError') return 'Camera đang được ứng dụng khác sử dụng.';
+  return 'Không mở được camera. Bạn có thể tải video lên.';
+}
+
+function speak(text: string) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const message = new SpeechSynthesisUtterance(text);
+  message.lang = 'vi-VN';
+  speechSynthesis.speak(message);
+}
+
+export function CameraView({ exercise, onDone, onCancel }: {
+  exercise: Exercise;
+  onDone: (result: AnalysisResult, image: string | null) => void;
+  onCancel: (error?: string) => void;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
+  const [facing, setFacing] = useState<'environment' | 'user'>('environment');
+  const [phase, setPhase] = useState<Phase>({ name: 'loading' });
+  const [live, setLive] = useState<AnalysisResult | null>(null);
+  const [voice, setVoice] = useState(true);
+  const voiceOn = useRef(voice);
+  voiceOn.current = voice;
+  // The frame loop reads these; they must not restart it.
+  const clock = useRef<{ start: number | null; end: number }>({ start: null, end: 0 });
+  const callbacks = useRef({ onDone, onCancel });
+  callbacks.current = { onDone, onCancel };
+
+  useEffect(() => {
+    let stopped = false;
+    let request = 0;
+    let stream: MediaStream | undefined;
+    let engine: PoseEngine | undefined;
+    let lock: WakeLockSentinel | undefined;
+    let frames: Frame[] = [];
+    let pictures: { time: number; url: string }[] = [];
+    let lastSample = 0, lastLive = 0, lastSpoken = 0, lastPicture = 0, recording = false, sampled = 0;
+    clock.current = { start: null, end: 0 };
+    setPhase({ name: 'loading' });
+
+    const finish = () => {
+      const seenEnough = frames.length * 2 >= sampled;
+      const result = analyze(seenEnough ? frames : [], exercise.id);
+      const time = result.keyTime ?? 0;
+      const picture = pictures.length
+        ? pictures.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a)).url : null;
+      if (voiceOn.current) speak(result.status === 'ok' ? `Đã chấm xong. Bạn đạt ${result.score} phần trăm.` : result.reason);
+      callbacks.current.onDone(result, picture);
+    };
+
+    const loop = () => {
+      if (stopped) return;
+      request = requestAnimationFrame(loop);
+      const source = video.current, canvas = overlay.current;
+      const now = performance.now();
+      if (!source || !canvas || !engine || source.readyState < 2 || now - lastSample < 1000 / SAMPLE_FPS - 4) return;
+      lastSample = now;
+      const aspect = source.videoWidth / source.videoHeight;
+      if (canvas.width !== source.videoWidth) { canvas.width = source.videoWidth; canvas.height = source.videoHeight; }
+      const frame = engine.detect(source, now / 1000, aspect);
+      const ctx = canvas.getContext('2d')!;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (frame) drawPose(ctx, frame.image, aspect);
+
+      const { start, end } = clock.current;
+      if (start === null) return;
+      if (now < start) { setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) }); return; }
+      if (!recording) { recording = true; if (voiceOn.current) speak('Bắt đầu'); }
+      if (now >= end) { stopped = true; cancelAnimationFrame(request); finish(); return; }
+      setPhase({ name: 'recording', left: Math.ceil((end - now) / 1000) });
+      sampled += 1;
+      if (frame) {
+        frames.push(frame);
+        if (now - lastPicture > 250) {
+          lastPicture = now;
+          pictures.push({ time: frame.time, url: snapshot(source, frame, 480) });
+        }
+      }
+      if (now - lastLive > 600) {
+        lastLive = now;
+        const result = analyze(frames.filter((f) => f.time > now / 1000 - LIVE_SECONDS), exercise.id);
+        setLive(result);
+        const wrong = result.criteria.find((c) => c.verdict === 'fail');
+        if (voiceOn.current && wrong && now - lastSpoken > SPEAK_EVERY) { lastSpoken = now; speak(wrong.advice); }
+      }
+    };
+
+    (async () => {
+      try {
+        if (!navigator.mediaDevices) throw new Error('insecure');
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+        if (stopped) return stream.getTracks().forEach((t) => t.stop());
+        video.current!.srcObject = stream;
+        await video.current!.play();
+      } catch (error) {
+        if (!stopped) callbacks.current.onCancel(cameraError(error));
+        return;
+      }
+      try {
+        const loaded = await createEngine('full');
+        if (stopped) return loaded.close();
+        engine = loaded;
+      } catch (error) {
+        console.error(error);
+        if (!stopped) callbacks.current.onCancel('Không tải được dữ liệu cần để chấm. Kiểm tra mạng rồi thử lại.');
+        return;
+      }
+      lock = await navigator.wakeLock?.request('screen').catch(() => undefined);
+      if (stopped) { void lock?.release(); return; }
+      setPhase({ name: 'ready' });
+      request = requestAnimationFrame(loop);
+    })();
+
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(request);
+      stream?.getTracks().forEach((t) => t.stop());
+      engine?.close();
+      void lock?.release();
+      frames = []; pictures = [];
+    };
+  }, [exercise.id, facing]);
+
+  const begin = () => {
+    const start = performance.now() + COUNTDOWN * 1000;
+    clock.current = { start, end: start + RECORD_SECONDS * 1000 };
+    // Speaking inside the tap also unlocks sound on iPhone.
+    if (voice) speak(`Vào vị trí. Bắt đầu sau ${COUNTDOWN} giây.`);
+  };
+  const stopEarly = () => { clock.current.end = performance.now(); };
+  const shown: CriterionResult[] = live?.criteria.filter((c) => c.verdict !== 'unclear') ?? [];
+
+  return (
+    <section className="camera">
+      <div className="stage">
+        <div className={facing === 'user' ? 'feed mirrored' : 'feed'}>
+          <video ref={video} playsInline muted />
+          <canvas ref={overlay} />
+        </div>
+        <div className="camera-top">
+          <button onClick={() => onCancel()}>Thoát</button>
+          <strong>{exercise.name}</strong>
+          <button aria-pressed={voice} onClick={() => setVoice(!voice)}>{voice ? 'Tắt tiếng' : 'Bật tiếng'}</button>
+        </div>
+        {phase.name === 'loading' && <p className="big-message" role="status">Đang mở camera...</p>}
+        {phase.name === 'countdown' && <p className="count">{phase.left}</p>}
+        <div className="camera-bottom">
+          {phase.name === 'ready' && (
+            <>
+              <button className="button" onClick={begin}>Bắt đầu sau {COUNTDOWN} giây</button>
+              <button onClick={() => setFacing(facing === 'user' ? 'environment' : 'user')}>Đổi camera</button>
+            </>
+          )}
+          {phase.name === 'recording' && <><span className="left">Còn {phase.left} giây</span><button className="button" onClick={stopEarly}>Chấm ngay</button></>}
+        </div>
+      </div>
+      <aside className="live" aria-live="off">
+        <h2>Nhận xét trực tiếp</h2>
+        {phase.name !== 'recording' && <p>Đặt máy quay ngang người, thấy từ đầu đến bàn chân, rồi bấm bắt đầu.</p>}
+        {phase.name === 'recording' && !shown.length && <p>{live?.reason || 'Đang theo dõi động tác...'}</p>}
+        <ul>{shown.map((c) => <li key={c.id} className={c.verdict}><b>{c.title}</b>{c.advice && <span>{c.advice}</span>}</li>)}</ul>
+      </aside>
+    </section>
+  );
+}
