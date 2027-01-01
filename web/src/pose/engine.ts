@@ -83,7 +83,9 @@ export async function createEngine(model: ModelName, onProgress: (share: number)
       if (!result.landmarks.length) return null;
       const best = result.landmarks.reduce((top, points, i) =>
         (height(points) > height(result.landmarks[top]) ? i : top), 0);
-      const visible = (p: NormalizedLandmark) => p.visibility ?? 0;
+      // The model also guesses joints outside the picture; those were not seen.
+      const visible = (p: NormalizedLandmark) =>
+        (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 ? 0 : p.visibility ?? 0);
       return {
         time,
         // Scaled by the aspect ratio so that one unit is the same length in x and y.

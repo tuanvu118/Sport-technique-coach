@@ -17,6 +17,8 @@ export type Measures = {
   yaw: number;
   facesCamera: boolean;
   knee: number | null;
+  /** Thigh tilt from vertical, degrees. Known even when the lower legs are out of the picture. */
+  thigh: number | null;
   elbow: number | null;
   /** Forward trunk lean from vertical, degrees. */
   lean: number | null;
@@ -63,6 +65,14 @@ export function viewOf(yaw: number, facesCamera: boolean): View {
   if (yaw >= SIDE_FROM) return 'side';
   if (yaw >= FRONT_BELOW) return 'oblique';
   return facesCamera ? 'front' : 'back';
+}
+
+/** What to tell somebody who does not fit in the picture, or null when head to feet are visible. */
+export function framingProblem(frame: Frame | null): string | null {
+  const any = (ids: readonly number[]) => !!frame && ids.some((i) => frame.image[i].visibility >= MIN_VISIBILITY);
+  if (!any(LM.shoulder) || !any(LM.hip)) return 'Chưa thấy người tập. Hãy đứng vào giữa khung hình.';
+  if (!any(LM.knee) || !any(LM.ankle)) return 'Chưa thấy bàn chân. Hãy lùi ra xa hơn.';
+  return null;
 }
 
 /**
@@ -113,6 +123,8 @@ export function measure(frame: Frame): Measures | null {
   const forward = line.map((v) => v * (pointing < 0 ? -1 : 1)) as Vec;
   const lateral: Vec = [across[0] / acrossLength, 0, across[1] / acrossLength];
 
+  const thighs = sides.filter((s) => seen([LM.hip[s], LM.knee[s]]) >= MIN_VISIBILITY);
+
   const mean = (values: (number | null)[]) => {
     const known = values.filter((v): v is number => v !== null);
     return known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
@@ -135,6 +147,10 @@ export function measure(frame: Frame): Measures | null {
     yaw,
     facesCamera: across[0] > 0,
     knee: mean(legs.map((s) => angleAt(at(LM.hip[s]), at(LM.knee[s]), at(LM.ankle[s])))),
+    thigh: mean(thighs.map((s) => {
+      const thigh = sub(at(LM.knee[s]), at(LM.hip[s]));
+      return degrees(Math.atan2(Math.hypot(thigh[0], thigh[2]), thigh[1]));
+    })),
     elbow: perArm((s) => angleAt(at(LM.shoulder[s]), at(LM.elbow[s]), at(LM.wrist[s]))),
     lean: degrees(Math.atan2(dot(sub(shoulder, hip), forward), up(hip, shoulder))),
     armPitch: perArm((s) => {

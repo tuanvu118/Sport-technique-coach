@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { analyze } from '../core/analyze';
 import { createCoach, introduction, summary } from '../core/coach';
 import type { Exercise } from '../core/exercises';
+import { framingProblem } from '../core/measure';
 import type { AnalysisResult, CriterionResult, Frame } from '../core/types';
 import { drawPose } from '../pose/draw';
 import { createEngine, type PoseEngine } from '../pose/engine';
@@ -13,8 +14,10 @@ const COUNTDOWN = 8;
 const RECORD_SECONDS = 20;
 const LIVE_SECONDS = 8;
 const STALLED_AFTER = 3000;
+/** How long the start waits for somebody who is not fully in the picture yet. */
+const WAIT_FOR_BODY = 12000;
 
-type Phase = { name: 'loading'; percent?: number } | { name: 'ready' } | { name: 'countdown'; left: number } | { name: 'recording'; left: number };
+type Phase = { name: 'loading'; percent?: number } | { name: 'ready' } | { name: 'countdown'; left: number } | { name: 'waiting' } | { name: 'recording'; left: number };
 
 function cameraError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : '';
@@ -38,6 +41,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
   const [facing, setFacing] = useState<Facing>(startFacing);
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [live, setLive] = useState<AnalysisResult | null>(null);
+  const [framing, setFraming] = useState<string | null>(null);
   const [voice, setVoice] = useState(true);
   const voiceOn = useRef(voice);
   voiceOn.current = voice;
@@ -55,6 +59,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
     let frames: Frame[] = [];
     let pictures: { time: number; url: string }[] = [];
     let coach: ReturnType<typeof createCoach> | undefined;
+    let lastFramed = -Infinity, lastAsked = -Infinity;
     let lastPlayed = -1, lastMoved = performance.now();
     let lastSample = 0, lastLive = 0, lastPicture = 0, sampled = 0;
     clock.current = { start: null, end: 0 };
@@ -104,13 +109,23 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       const ctx = canvas.getContext('2d')!;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (frame) drawPose(ctx, frame.image, aspect);
+      const problem = framingProblem(frame);
+      if (!problem) lastFramed = now;
+      const framed = now - lastFramed < 600;
+      setFraming(framed ? null : problem);
 
-      const { start, end } = clock.current;
+      const { start } = clock.current;
       if (start === null) return;
       if (now < start) { setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) }); return; }
+      if (!coach && !framed && now < start + WAIT_FOR_BODY) {
+        setPhase({ name: 'waiting' });
+        if (voiceOn.current && problem && now - lastAsked > 4000) { lastAsked = now; speak(problem); }
+        return;
+      }
+      if (!coach) clock.current.end = now + RECORD_SECONDS * 1000;
       if (!coach) { coach = createCoach(exercise, now); if (voiceOn.current) speak('Bắt đầu'); }
-      if (now >= end) { stopped = true; cancelAnimationFrame(request); finish(); return; }
-      setPhase({ name: 'recording', left: Math.ceil((end - now) / 1000) });
+      if (now >= clock.current.end) { stopped = true; cancelAnimationFrame(request); finish(); return; }
+      setPhase({ name: 'recording', left: Math.ceil((clock.current.end - now) / 1000) });
       sampled += 1;
       if (frame) {
         frames.push(frame);
@@ -203,6 +218,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
             {phase.percent !== undefined && <progress value={phase.percent} max={100} />}
           </div>
         )}
+        {framing && (phase.name === 'ready' || phase.name === 'countdown' || phase.name === 'waiting') && <p className="framing" role="status">{framing}</p>}
         {phase.name === 'countdown' && <p className="count">{phase.left}</p>}
         <div className="camera-bottom">
           {phase.name === 'ready' && (

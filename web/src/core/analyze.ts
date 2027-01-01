@@ -11,7 +11,11 @@ const PHASE_HALF_WINDOW = 0.13;
 const PEAK_SETTLED = 0.25;
 const LATEST_HOLD_SECONDS = 3;
 
-const NUMERIC = ['yaw', 'knee', 'elbow', 'lean', 'armPitch', 'handHeight', 'reach', 'stagger',
+/** In a natural squat the thigh takes at least this share of the knee bend. */
+const THIGH_SHARE = 0.35;
+const NO_LEGS = 'Không thấy đủ hai chân nên chưa thể cho điểm. Lùi ra xa để thấy từ đầu đến bàn chân.';
+
+const NUMERIC = ['yaw', 'knee', 'thigh', 'elbow', 'lean', 'armPitch', 'handHeight', 'reach', 'stagger',
   'weight', 'stanceWidth', 'wristGap'] as const;
 
 /** Median of every measurement; a value seen in under half of the frames is dropped. */
@@ -100,9 +104,19 @@ function grade(criterion: Criterion, attempts: Attempt[], view: View): Criterion
     verdict = low || high ? 'fail' : 'pass';
     advice = low ? criterion.tooLow : high ? criterion.tooHigh : '';
   }
+  let measured = value === null ? null : format(value, criterion.unit);
+  if (value === null && criterion.id === 'knee' && criterion.views.includes(view)) {
+    // Without the ankle there is no knee angle, but an upright thigh already shows that the knee is not bent.
+    const thigh = median(attempts.map((a) => (criterion.phase === 'prepare' ? a.prepare : a.peak).thigh).filter((v) => v !== null));
+    if (thigh !== null && thigh < (180 - criterion.max - criterion.tolerance) * THIGH_SHARE) {
+      verdict = 'fail';
+      advice = criterion.tooHigh;
+      measured = 'đùi gần như thẳng đứng';
+    }
+  }
   return {
     id: criterion.id, title: criterion.title, verdict, advice,
-    measured: value === null ? null : format(value, criterion.unit),
+    measured,
     target: criterion.target, source: criterion.source, quote: criterion.quote, page: criterion.page,
   };
 }
@@ -125,6 +139,9 @@ export function analyze(frames: Frame[], id: ExerciseId, latest = false): Analys
   const facing = items.filter((m) => m.facesCamera).length * 2 >= items.length;
   const view = viewOf(median(items.map((m) => m.yaw))!, facing);
 
+  const legsSeen = items.filter((m) => m.knee !== null).length * 2 >= items.length;
+  if (latest && !legsSeen) return refuse('Chưa thấy bàn chân. Hãy lùi ra xa hơn.', view);
+
   let attempts: Attempt[] = [];
   const end = items[items.length - 1].time;
   if (exercise.signal) attempts = findAttempts(items, exercise);
@@ -146,6 +163,7 @@ export function analyze(frames: Frame[], id: ExerciseId, latest = false): Analys
 
   const criteria = exercise.criteria.map((c) => grade(c, attempts, view));
   const graded = criteria.filter((c) => c.verdict !== 'unclear');
+  if (!legsSeen) return { ...refuse(NO_LEGS, view), criteria };
   // A score from a few leftover criteria would look like a verdict on the whole technique.
   if (graded.length * 2 < criteria.length) {
     return { ...refuse('Góc quay này không đủ để chấm. Hãy đặt camera vuông góc với người tập.', view), criteria };
