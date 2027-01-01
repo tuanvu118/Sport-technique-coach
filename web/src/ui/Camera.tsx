@@ -10,6 +10,7 @@ import { SAMPLE_FPS, snapshot } from '../pose/video';
 const COUNTDOWN = 8;
 const RECORD_SECONDS = 20;
 const LIVE_SECONDS = 8;
+const SPEAK_EVERY = 5000;
 const STALLED_AFTER = 3000;
 
 type Phase = { name: 'loading' } | { name: 'ready' } | { name: 'countdown'; left: number } | { name: 'recording'; left: number };
@@ -23,6 +24,14 @@ function cameraError(error: unknown): string {
   return 'Không mở được camera. Bạn có thể tải video lên.';
 }
 
+function speak(text: string) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const message = new SpeechSynthesisUtterance(text);
+  message.lang = 'vi-VN';
+  speechSynthesis.speak(message);
+}
+
 export function CameraView({ exercise, onDone, onCancel }: {
   exercise: Exercise;
   onDone: (result: AnalysisResult, image: string | null) => void;
@@ -33,6 +42,9 @@ export function CameraView({ exercise, onDone, onCancel }: {
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [live, setLive] = useState<AnalysisResult | null>(null);
+  const [voice, setVoice] = useState(true);
+  const voiceOn = useRef(voice);
+  voiceOn.current = voice;
   // The frame loop reads these; they must not restart it.
   const clock = useRef<{ start: number | null; end: number }>({ start: null, end: 0 });
   const callbacks = useRef({ onDone, onCancel });
@@ -47,7 +59,7 @@ export function CameraView({ exercise, onDone, onCancel }: {
     let frames: Frame[] = [];
     let pictures: { time: number; url: string }[] = [];
     let lastPlayed = -1, lastMoved = performance.now();
-    let lastSample = 0, lastLive = 0, lastPicture = 0, sampled = 0;
+    let lastSample = 0, lastLive = 0, lastSpoken = 0, lastPicture = 0, recording = false, sampled = 0;
     clock.current = { start: null, end: 0 };
     setPhase({ name: 'loading' });
 
@@ -59,6 +71,7 @@ export function CameraView({ exercise, onDone, onCancel }: {
       const time = result.keyTime ?? 0;
       const picture = pictures.length
         ? pictures.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a)).url : null;
+      if (voiceOn.current) speak(result.status === 'ok' ? `Đã chấm xong. Bạn đạt ${result.score} phần trăm.` : result.reason);
       callbacks.current.onDone(result, picture);
     };
 
@@ -98,6 +111,7 @@ export function CameraView({ exercise, onDone, onCancel }: {
       const { start, end } = clock.current;
       if (start === null) return;
       if (now < start) { setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) }); return; }
+      if (!recording) { recording = true; if (voiceOn.current) speak('Bắt đầu'); }
       if (now >= end) { stopped = true; cancelAnimationFrame(request); finish(); return; }
       setPhase({ name: 'recording', left: Math.ceil((end - now) / 1000) });
       sampled += 1;
@@ -110,7 +124,10 @@ export function CameraView({ exercise, onDone, onCancel }: {
       }
       if (now - lastLive > 600) {
         lastLive = now;
-        setLive(analyze(frames.filter((f) => f.time > now / 1000 - LIVE_SECONDS), exercise.id));
+        const result = analyze(frames.filter((f) => f.time > now / 1000 - LIVE_SECONDS), exercise.id);
+        setLive(result);
+        const wrong = result.criteria.find((c) => c.verdict === 'fail');
+        if (voiceOn.current && wrong && now - lastSpoken > SPEAK_EVERY) { lastSpoken = now; speak(wrong.advice); }
       }
     };
 
@@ -161,6 +178,8 @@ export function CameraView({ exercise, onDone, onCancel }: {
   const begin = () => {
     const start = performance.now() + COUNTDOWN * 1000;
     clock.current = { start, end: start + RECORD_SECONDS * 1000 };
+    // Speaking inside the tap also unlocks sound on iPhone.
+    if (voice) speak(`Vào vị trí. Bắt đầu sau ${COUNTDOWN} giây.`);
   };
   const stopEarly = () => { clock.current.end = performance.now(); };
   const shown: CriterionResult[] = live?.criteria.filter((c) => c.verdict !== 'unclear') ?? [];
@@ -175,6 +194,7 @@ export function CameraView({ exercise, onDone, onCancel }: {
         <div className="camera-top">
           <button onClick={() => onCancel()}>Thoát</button>
           <strong>{exercise.name}</strong>
+          <button aria-pressed={voice} onClick={() => setVoice(!voice)}>{voice ? 'Tắt tiếng' : 'Bật tiếng'}</button>
         </div>
         {phase.name === 'loading' && <p className="big-message" role="status">Đang mở camera...</p>}
         {phase.name === 'countdown' && <p className="count">{phase.left}</p>}
