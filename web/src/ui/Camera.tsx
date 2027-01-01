@@ -4,12 +4,13 @@ import type { Exercise } from '../core/exercises';
 import type { AnalysisResult, CriterionResult, Frame } from '../core/types';
 import { drawPose } from '../pose/draw';
 import { createEngine, type PoseEngine } from '../pose/engine';
+import { lightMode, markCamera } from '../pose/recovery';
 import { SAMPLE_FPS, snapshot } from '../pose/video';
 
 const COUNTDOWN = 8;
 const RECORD_SECONDS = 20;
 const LIVE_SECONDS = 8;
-const SPEAK_EVERY = 5000;
+const STALLED_AFTER = 3000;
 
 type Phase = { name: 'loading' } | { name: 'ready' } | { name: 'countdown'; left: number } | { name: 'recording'; left: number };
 
@@ -22,14 +23,6 @@ function cameraError(error: unknown): string {
   return 'Không mở được camera. Bạn có thể tải video lên.';
 }
 
-function speak(text: string) {
-  if (!('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const message = new SpeechSynthesisUtterance(text);
-  message.lang = 'vi-VN';
-  speechSynthesis.speak(message);
-}
-
 export function CameraView({ exercise, onDone, onCancel }: {
   exercise: Exercise;
   onDone: (result: AnalysisResult, image: string | null) => void;
@@ -40,9 +33,6 @@ export function CameraView({ exercise, onDone, onCancel }: {
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [live, setLive] = useState<AnalysisResult | null>(null);
-  const [voice, setVoice] = useState(true);
-  const voiceOn = useRef(voice);
-  voiceOn.current = voice;
   // The frame loop reads these; they must not restart it.
   const clock = useRef<{ start: number | null; end: number }>({ start: null, end: 0 });
   const callbacks = useRef({ onDone, onCancel });
@@ -56,25 +46,46 @@ export function CameraView({ exercise, onDone, onCancel }: {
     let lock: WakeLockSentinel | undefined;
     let frames: Frame[] = [];
     let pictures: { time: number; url: string }[] = [];
-    let lastSample = 0, lastLive = 0, lastSpoken = 0, lastPicture = 0, recording = false, sampled = 0;
+    let lastPlayed = -1, lastMoved = performance.now();
+    let lastSample = 0, lastLive = 0, lastPicture = 0, sampled = 0;
     clock.current = { start: null, end: 0 };
     setPhase({ name: 'loading' });
 
-    const finish = () => {
+    const finish = (interrupted = '') => {
       const seenEnough = frames.length * 2 >= sampled;
       const result = analyze(seenEnough ? frames : [], exercise.id);
+      if (interrupted && result.status !== 'ok') return callbacks.current.onCancel(interrupted);
+      if (interrupted) result.reason = `${interrupted} Kết quả tính trên phần đã quay.`;
       const time = result.keyTime ?? 0;
       const picture = pictures.length
         ? pictures.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a)).url : null;
-      if (voiceOn.current) speak(result.status === 'ok' ? `Đã chấm xong. Bạn đạt ${result.score} phần trăm.` : result.reason);
       callbacks.current.onDone(result, picture);
     };
+
+    /** The camera stopped by itself: grade what was recorded, or say what happened. */
+    const interrupt = (message: string) => {
+      if (stopped) return;
+      stopped = true;
+      cancelAnimationFrame(request);
+      finish(message);
+    };
+    const onHidden = () => {
+      if (document.hidden && stream) interrupt('Camera đã dừng vì bạn rời khỏi trang hoặc màn hình bị tắt.');
+    };
+    const onLeave = () => markCamera(false);
+    document.addEventListener('visibilitychange', onHidden);
+    addEventListener('pagehide', onLeave);
 
     const loop = () => {
       if (stopped) return;
       request = requestAnimationFrame(loop);
       const source = video.current, canvas = overlay.current;
       const now = performance.now();
+      const track = stream?.getVideoTracks()[0];
+      const running = track?.readyState === 'live' && !track.muted;
+      if (running && source && source.currentTime !== lastPlayed) { lastPlayed = source.currentTime; lastMoved = now; }
+      else if (now - lastMoved > STALLED_AFTER) return interrupt('Camera bị điện thoại ngắt giữa chừng.');
+      else if (source?.paused) void source.play().catch(() => undefined);
       if (!source || !canvas || !engine || source.readyState < 2 || now - lastSample < 1000 / SAMPLE_FPS - 4) return;
       lastSample = now;
       const aspect = source.videoWidth / source.videoHeight;
@@ -87,7 +98,6 @@ export function CameraView({ exercise, onDone, onCancel }: {
       const { start, end } = clock.current;
       if (start === null) return;
       if (now < start) { setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) }); return; }
-      if (!recording) { recording = true; if (voiceOn.current) speak('Bắt đầu'); }
       if (now >= end) { stopped = true; cancelAnimationFrame(request); finish(); return; }
       setPhase({ name: 'recording', left: Math.ceil((end - now) / 1000) });
       sampled += 1;
@@ -100,10 +110,7 @@ export function CameraView({ exercise, onDone, onCancel }: {
       }
       if (now - lastLive > 600) {
         lastLive = now;
-        const result = analyze(frames.filter((f) => f.time > now / 1000 - LIVE_SECONDS), exercise.id);
-        setLive(result);
-        const wrong = result.criteria.find((c) => c.verdict === 'fail');
-        if (voiceOn.current && wrong && now - lastSpoken > SPEAK_EVERY) { lastSpoken = now; speak(wrong.advice); }
+        setLive(analyze(frames.filter((f) => f.time > now / 1000 - LIVE_SECONDS), exercise.id));
       }
     };
 
@@ -111,9 +118,11 @@ export function CameraView({ exercise, onDone, onCancel }: {
       try {
         if (!navigator.mediaDevices) throw new Error('insecure');
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false, video: { facingMode: facing, width: { ideal: lightMode() ? 640 : 1280 }, height: { ideal: lightMode() ? 480 : 720 } },
         });
         if (stopped) return stream.getTracks().forEach((t) => t.stop());
+        markCamera(true);
+        stream.getVideoTracks()[0].addEventListener('ended', () => interrupt('Camera bị điện thoại ngắt giữa chừng.'));
         video.current!.srcObject = stream;
         await video.current!.play();
       } catch (error) {
@@ -132,12 +141,16 @@ export function CameraView({ exercise, onDone, onCancel }: {
       lock = await navigator.wakeLock?.request('screen').catch(() => undefined);
       if (stopped) { void lock?.release(); return; }
       setPhase({ name: 'ready' });
+      lastMoved = performance.now();
       request = requestAnimationFrame(loop);
     })();
 
     return () => {
       stopped = true;
       cancelAnimationFrame(request);
+      document.removeEventListener('visibilitychange', onHidden);
+      removeEventListener('pagehide', onLeave);
+      markCamera(false);
       stream?.getTracks().forEach((t) => t.stop());
       engine?.close();
       void lock?.release();
@@ -148,8 +161,6 @@ export function CameraView({ exercise, onDone, onCancel }: {
   const begin = () => {
     const start = performance.now() + COUNTDOWN * 1000;
     clock.current = { start, end: start + RECORD_SECONDS * 1000 };
-    // Speaking inside the tap also unlocks sound on iPhone.
-    if (voice) speak(`Vào vị trí. Bắt đầu sau ${COUNTDOWN} giây.`);
   };
   const stopEarly = () => { clock.current.end = performance.now(); };
   const shown: CriterionResult[] = live?.criteria.filter((c) => c.verdict !== 'unclear') ?? [];
@@ -164,7 +175,6 @@ export function CameraView({ exercise, onDone, onCancel }: {
         <div className="camera-top">
           <button onClick={() => onCancel()}>Thoát</button>
           <strong>{exercise.name}</strong>
-          <button aria-pressed={voice} onClick={() => setVoice(!voice)}>{voice ? 'Tắt tiếng' : 'Bật tiếng'}</button>
         </div>
         {phase.name === 'loading' && <p className="big-message" role="status">Đang mở camera...</p>}
         {phase.name === 'countdown' && <p className="count">{phase.left}</p>}

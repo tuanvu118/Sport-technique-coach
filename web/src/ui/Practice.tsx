@@ -3,6 +3,7 @@ import { analyze } from '../core/analyze';
 import type { Exercise } from '../core/exercises';
 import type { AnalysisResult, Frame } from '../core/types';
 import { createEngine } from '../pose/engine';
+import { wasKilled } from '../pose/recovery';
 import { loadVideo, MAX_SECONDS, readPoses, snapshotAt } from '../pose/video';
 import { CameraView } from './Camera';
 import { Figure } from './Figure';
@@ -16,7 +17,10 @@ type State =
   | { step: 'result'; result: AnalysisResult; image: string | null };
 
 export function Practice({ exercise }: { exercise: Exercise }) {
-  const [state, setState] = useState<State>({ step: 'guide' });
+  const [state, setState] = useState<State>(() => ({
+    step: 'guide',
+    error: wasKilled() ? 'Điện thoại đã tự tải lại trang khi đang quay. Web vừa chuyển sang chế độ nhẹ hơn, bạn hãy mở camera lại.' : undefined,
+  }));
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 

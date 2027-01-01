@@ -34,6 +34,7 @@ export function Result({ result, image }: { result: AnalysisResult; image: strin
             </div>
           </div>
         ) : <div className="notice"><h2>Chưa chấm được</h2><p>{result.reason}</p></div>}
+        {result.status === 'ok' && result.reason && <p className="notice">{result.reason}</p>}
         {result.status === 'ok' && <p className="scope">Chỉ chấm tư thế, chưa chấm đường bóng.</p>}
       </div>
       {items.length > 0 && <ul className="criteria">{items.map((c) => <Criterion key={c.id} item={c} />)}</ul>}
