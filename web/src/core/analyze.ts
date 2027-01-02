@@ -96,8 +96,10 @@ function grade(criterion: Criterion, attempts: Attempt[], view: View): Criterion
   const value = criterion.views.includes(view) ? median(values) : null;
   let verdict: Verdict = 'unclear';
   let advice = criterion.views.includes(view)
-    ? 'Chưa nhìn rõ phần cơ thể này. Lùi camera để thấy đủ người.'
-    : view === 'side' ? 'Cần quay từ phía trước hoặc chếch để chấm.' : 'Cần quay ngang người để chấm.';
+    ? criterion.views.includes('side') ? 'Chưa nhìn rõ phần cơ thể này. Lùi ra xa để thấy đủ người.'
+      : 'Phần này đang bị che. Xoay mặt thêm về phía điện thoại.'
+    : view === 'side' ? 'Khó thấy khi đứng ngang. Muốn chấm mục này, quay thêm một lần đứng chéo 45°, mặt hơi hướng về điện thoại.'
+      : 'Cần đứng xoay ngang, một vai hướng về điện thoại, để chấm.';
   if (value !== null) {
     const low = value < criterion.min - criterion.tolerance;
     const high = value > criterion.max + criterion.tolerance;
@@ -166,7 +168,7 @@ export function analyze(frames: Frame[], id: ExerciseId, latest = false): Analys
   if (!legsSeen) return { ...refuse(NO_LEGS, view), criteria };
   // A score from a few leftover criteria would look like a verdict on the whole technique.
   if (graded.length * 2 < criteria.length) {
-    return { ...refuse('Góc quay này không đủ để chấm. Hãy đặt camera vuông góc với người tập.', view), criteria };
+    return { ...refuse('Góc quay này không đủ để chấm. Hãy đứng xoay ngang, một vai hướng về điện thoại.', view), criteria };
   }
   return {
     exercise: id, status: 'ok', reason: '', view, repetitions, criteria,

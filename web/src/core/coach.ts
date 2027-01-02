@@ -1,4 +1,4 @@
-import type { Exercise } from './exercises';
+import { exerciseById, hiddenFromSide, type Exercise } from './exercises';
 import type { AnalysisResult } from './types';
 
 const ADVICE_EVERY = 5000;
@@ -15,9 +15,11 @@ export const introduction = (exercise: Exercise) => `Vào vị trí. ${exercise.
 export function summary(result: AnalysisResult): string {
   if (result.status !== 'ok') return `Chưa chấm được. ${result.reason}`;
   const wrong = result.criteria.filter((c) => c.verdict === 'fail').slice(0, 2).map((c) => c.advice);
+  const hidden = result.view === 'side' ? hiddenFromSide(exerciseById(result.exercise)!).map((c) => c.title) : [];
   return [
     result.reason, `Đã chấm xong. Bạn đạt ${result.score} phần trăm.`,
     wrong.length ? `Cần sửa: ${wrong.join(' ')}` : 'Không thấy lỗi cần sửa.',
+    hidden.length && `Muốn chấm thêm mục ${hidden.join(', ')}, hãy quay thêm một lần đứng chéo 45 độ.`,
   ].filter(Boolean).join(' ');
 }
 

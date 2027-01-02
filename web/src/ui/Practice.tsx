@@ -9,6 +9,8 @@ import { CameraView, type Facing } from './Camera';
 import { Figure } from './Figure';
 import { saveSession } from './history';
 import { Result } from './Result';
+import { STAND_SPOKEN, Standing } from './Standing';
+import { speak } from './voice';
 
 type State =
   | { step: 'guide'; error?: string }
@@ -27,6 +29,12 @@ export function Practice({ exercise }: { exercise: Exercise }) {
   }));
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+
+  const openCamera = (facing: Facing) => {
+    // Spoken inside the tap, which iPhone requires before a page may make sound.
+    speak(STAND_SPOKEN);
+    setState({ step: 'camera', facing });
+  };
 
   const finish = (result: AnalysisResult, image: string | null) => {
     if (result.status === 'ok') {
@@ -95,14 +103,15 @@ export function Practice({ exercise }: { exercise: Exercise }) {
             <h1>{exercise.name}</h1>
             <p className="lead">{exercise.summary}</p>
             {state.error && <p className="notice" role="alert">{state.error}</p>}
+            <Standing exercise={exercise} />
             <div className="actions">
               {isTouch() ? (
                 <>
-                  <button className="button" onClick={() => setState({ step: 'camera', facing: 'environment' })}>Mở camera sau</button>
-                  <button className="button" onClick={() => setState({ step: 'camera', facing: 'user' })}>Mở camera trước</button>
+                  <button className="button" onClick={() => openCamera('environment')}>Mở camera sau</button>
+                  <button className="button" onClick={() => openCamera('user')}>Mở camera trước</button>
                 </>
               ) : (
-                <button className="button" onClick={() => setState({ step: 'camera', facing: 'user' })}>Mở camera</button>
+                <button className="button" onClick={() => openCamera('user')}>Mở camera</button>
               )}
               <label className="button ghost">
                 Tải video lên
@@ -116,12 +125,6 @@ export function Practice({ exercise }: { exercise: Exercise }) {
           </div>
           <aside className="placement">
             <Figure id={exercise.id} moving />
-            <h2>Đặt điện thoại</h2>
-            <ul>
-              <li>Quay <b>ngang người</b>: camera vuông góc với hướng bạn nhìn.</li>
-              <li>Cách 2,5 - 4 m, cao ngang hông, giữ máy thẳng.</li>
-              <li>Thấy rõ từ đầu đến bàn chân, chỉ một người trong khung hình.</li>
-            </ul>
           </aside>
         </div>
       )}

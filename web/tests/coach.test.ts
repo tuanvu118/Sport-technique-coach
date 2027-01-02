@@ -58,6 +58,12 @@ describe('spoken coach', () => {
     expect(all).toContain('Tốt, tiếp tục giữ yên.');
     expect(all).not.toMatch(/Một|Chưa/);
   });
+  it('suggests standing diagonally only for what is hidden side-on', () => {
+    const ending = (id: ExerciseId, a: Pose, b: Pose) => summary(analyze(session(id, () => [a, b]).frames, id));
+    expect(ending('volleyball_forearm', DIG_LOW, DIG_TOP)).toMatch(/Hai bàn tay chắp lại, .*đứng chéo 45 độ/);
+    expect(ending('volleyball_ready', READY, READY)).toMatch(/Hai chân rộng bằng vai, .*đứng chéo 45 độ/);
+    expect(ending('basketball_chest', PASS_START, PASS_END)).not.toContain('đứng chéo');
+  });
   it('ends with the score and at most two corrections', () => {
     const bad = analyze(session('volleyball_forearm', () => [{ ...DIG_LOW, elbow: 120, knee: 170 }, { ...DIG_TOP, elbow: 120, knee: 170 }]).frames, 'volleyball_forearm');
     expect(summary(bad)).toMatch(/Bạn đạt \d+ phần trăm\. Cần sửa: .*Khuỷu tay bị gập/);

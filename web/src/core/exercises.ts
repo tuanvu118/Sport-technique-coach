@@ -229,4 +229,7 @@ export const EXERCISES: Exercise[] = [
   },
 ];
 
+/** Criteria that one limb hides from the other when the person stands side-on. */
+export const hiddenFromSide = (exercise: Exercise) => exercise.criteria.filter((c) => !c.views.includes('side'));
+
 export const exerciseById = (id: string) => EXERCISES.find((e) => e.id === id);

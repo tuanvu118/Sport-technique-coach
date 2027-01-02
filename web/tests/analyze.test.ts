@@ -71,7 +71,7 @@ describe('refusals', () => {
     expect(result).toMatchObject({ status: 'insufficient', score: null });
     const knee = result.criteria.find((c) => c.id === 'knee')!;
     expect(knee.verdict).toBe('unclear');
-    expect(knee.advice).toContain('quay ngang');
+    expect(knee.advice).toContain('xoay ngang');
   });
   it('refuses an empty clip, a hidden body, and a chest pass without movement', () => {
     expect(analyze([], 'volleyball_ready').status).toBe('insufficient');

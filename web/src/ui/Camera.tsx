@@ -8,7 +8,8 @@ import { drawPose } from '../pose/draw';
 import { createEngine, type PoseEngine } from '../pose/engine';
 import { lightMode, markCamera } from '../pose/recovery';
 import { SAMPLE_FPS, snapshot } from '../pose/video';
-import { canSpeakVietnamese, speak } from './voice';
+import { STAND_SHORT } from './Standing';
+import { canSpeakVietnamese, hush, speak } from './voice';
 
 const COUNTDOWN = 8;
 const RECORD_SECONDS = 20;
@@ -208,9 +209,9 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
           <canvas ref={overlay} />
         </div>
         <div className="camera-top">
-          <button onClick={() => onCancel()}>Thoát</button>
+          <button onClick={() => { hush(); onCancel(); }}>Thoát</button>
           <strong>{exercise.name}</strong>
-          <button aria-pressed={voice} onClick={() => setVoice(!voice)}>{voice ? 'Tắt tiếng' : 'Bật tiếng'}</button>
+          <button aria-pressed={voice} onClick={() => { if (voice) hush(); setVoice(!voice); }}>{voice ? 'Tắt tiếng' : 'Bật tiếng'}</button>
         </div>
         {phase.name === 'loading' && (
           <div className="big-message" role="status">
@@ -234,7 +235,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       </div>
       <aside className="live" aria-live="off">
         <h2>Nhận xét trực tiếp</h2>
-        {phase.name !== 'recording' && <p>Đặt máy quay ngang người, thấy từ đầu đến bàn chân, rồi bấm bắt đầu.</p>}
+        {phase.name !== 'recording' && <p>{STAND_SHORT}</p>}
         {phase.name === 'ready' && voice && !canSpeakVietnamese() && <p className="hint">Máy này chưa có giọng đọc tiếng Việt nên có thể không nghe được hướng dẫn.</p>}
         {phase.name === 'recording' && !shown.length && <p>{live?.reason || 'Đang theo dõi động tác...'}</p>}
         <ul>{shown.map((c) => <li key={c.id} className={c.verdict}><b>{c.title}</b>{c.advice && <span>{c.advice}</span>}</li>)}</ul>
