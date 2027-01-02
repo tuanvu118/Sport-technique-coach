@@ -22,7 +22,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,mp3}'],
         globIgnores: ['mediapipe/**', 'models/**'],
         runtimeCaching: [{
           // The pose engine and model are large, so they are cached on first use instead of at install.

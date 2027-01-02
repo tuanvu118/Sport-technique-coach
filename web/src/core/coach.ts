@@ -1,14 +1,13 @@
 import { exerciseById, hiddenFromSide, type Exercise } from './exercises';
+import { speakingTime } from './recordings';
 import type { AnalysisResult } from './types';
 
 const ADVICE_EVERY = 5000;
 const SAME_ADVICE_EVERY = 9000;
 const PROMPT_AFTER = 5000;
 const PRAISE_HOLD_EVERY = 6000;
-const COUNT = ['', 'Một', 'Hai', 'Ba', 'Bốn', 'Năm', 'Sáu', 'Bảy', 'Tám', 'Chín', 'Mười'];
-
-/** Vietnamese is read at roughly four syllables a second. */
-export const speakingTime = (text: string) => 400 + text.split(/\s+/).length * 260;
+export const COUNT = ['', 'Một', 'Hai', 'Ba', 'Bốn', 'Năm', 'Sáu', 'Bảy', 'Tám', 'Chín', 'Mười', 'Mười một', 'Mười hai', 'Mười ba', 'Mười bốn', 'Mười lăm',
+  'Mười sáu', 'Mười bảy', 'Mười tám', 'Mười chín', 'Hai mươi'];
 
 export const introduction = (exercise: Exercise) => `Vào vị trí. ${exercise.cue}`;
 

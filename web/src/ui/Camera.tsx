@@ -10,9 +10,9 @@ import { createEngine, type PoseEngine } from '../pose/engine';
 import { lightMode, markCamera } from '../pose/recovery';
 import { SAMPLE_FPS, snapshot } from '../pose/video';
 import { STAND_SHORT } from './Standing';
-import { canSpeakVietnamese, hush, speak } from './voice';
+import { hush, prepareVoice, speak } from './voice';
 
-const COUNTDOWN = 8;
+const COUNTDOWN = 10;
 /** Longer when somebody first has to raise a hand to be picked out. */
 const COUNTDOWN_MANY = 14;
 const RECORD_SECONDS = 20;
@@ -57,6 +57,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
   callbacks.current = { onDone, onCancel };
 
   useEffect(() => {
+    prepareVoice();
     let stopped = false;
     let request = 0;
     let stream: MediaStream | undefined;
@@ -140,7 +141,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       if (now < start) {
         setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) });
         // Nobody raised a hand: the person in the red frame still has to hear how to stand.
-        if (many && !announced && start - now < 6000) { announced = true; if (voiceOn.current) speak(`Vào vị trí. ${exercise.cue}`); }
+        if (many && !announced && start - now < 9000) { announced = true; if (voiceOn.current) speak(`Vào vị trí. ${exercise.cue}`); }
         return;
       }
       if (!coach && !framed && now < start + WAIT_FOR_BODY) {
@@ -286,7 +287,6 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       <aside className="live" aria-live="off">
         <h2>Nhận xét trực tiếp</h2>
         {phase.name !== 'recording' && <p>{STAND_SHORT}</p>}
-        {phase.name === 'ready' && voice && !canSpeakVietnamese() && <p className="hint">Máy này chưa có giọng đọc tiếng Việt nên có thể không nghe được hướng dẫn.</p>}
         {phase.name === 'recording' && !shown.length && <p>{live?.reason || 'Đang theo dõi động tác...'}</p>}
         <ul>{shown.map((c) => <li key={c.id} className={c.verdict}><b>{c.title}</b>{c.advice && <span>{c.advice}</span>}</li>)}</ul>
       </aside>

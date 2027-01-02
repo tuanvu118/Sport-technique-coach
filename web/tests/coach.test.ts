@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyze } from '../src/core/analyze';
-import { createCoach, introduction, speakingTime, summary } from '../src/core/coach';
+import { createCoach, introduction, summary } from '../src/core/coach';
+import { speakingTime } from '../src/core/recordings';
 import { EXERCISES, exerciseById } from '../src/core/exercises';
 import { DIG_LOW, DIG_TOP, frame, mix, PASS_END, PASS_START, READY, type Pose } from '../src/core/reference';
 import type { ExerciseId, Frame } from '../src/core/types';
@@ -24,8 +25,8 @@ const neverOverlaps = (said: { at: number; text: string }[]) =>
   said.every((s, i) => !i || s.at >= said[i - 1].at + speakingTime(said[i - 1].text));
 
 describe('spoken coach', () => {
-  it('fits the introduction in the 8 second countdown', () => {
-    for (const e of EXERCISES) expect(speakingTime(introduction(e))).toBeLessThan(7500);
+  it('fits the introduction in the 10 second countdown', () => {
+    for (const e of EXERCISES) expect(speakingTime(introduction(e))).toBeLessThan(9500);
   });
   it('counts and praises correct repetitions', () => {
     for (const [id, a, b] of [['volleyball_forearm', DIG_LOW, DIG_TOP], ['basketball_chest', PASS_START, PASS_END]] as const) {

@@ -3,7 +3,7 @@
 {$SITE_ADDRESS:":80"} {
 	root * /srv
 	encode zstd gzip
-	@large path /models/* /mediapipe/* /assets/*
+	@large path /models/* /mediapipe/* /assets/* /voice/*
 	header @large Cache-Control "public, max-age=604800"
 	@fresh path / /index.html /sw.js /manifest.webmanifest
 	header @fresh Cache-Control "no-cache"
