@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { analyze } from '../core/analyze';
 import { createCoach, introduction, summary } from '../core/coach';
 import type { Exercise } from '../core/exercises';
 import { framingProblem } from '../core/measure';
+import { createArea, createFollower } from '../core/people';
 import type { AnalysisResult, CriterionResult, Frame } from '../core/types';
-import { drawPose } from '../pose/draw';
+import { drawChosen, drawOther, drawPose } from '../pose/draw';
 import { createEngine, type PoseEngine } from '../pose/engine';
 import { lightMode, markCamera } from '../pose/recovery';
 import { SAMPLE_FPS, snapshot } from '../pose/video';
@@ -12,6 +13,8 @@ import { STAND_SHORT } from './Standing';
 import { canSpeakVietnamese, hush, speak } from './voice';
 
 const COUNTDOWN = 8;
+/** Longer when somebody first has to raise a hand to be picked out. */
+const COUNTDOWN_MANY = 14;
 const RECORD_SECONDS = 20;
 const LIVE_SECONDS = 8;
 const STALLED_AFTER = 3000;
@@ -42,6 +45,8 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
   const [facing, setFacing] = useState<Facing>(startFacing);
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [live, setLive] = useState<AnalysisResult | null>(null);
+  const [crowd, setCrowd] = useState<'none' | 'choose' | 'chosen'>('none');
+  const scene = useRef<{ people: Frame[]; time: number; follower: ReturnType<typeof createFollower> }>(null);
   const [framing, setFraming] = useState<string | null>(null);
   const [voice, setVoice] = useState(true);
   const voiceOn = useRef(voice);
@@ -60,9 +65,14 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
     let frames: Frame[] = [];
     let pictures: { time: number; url: string }[] = [];
     let coach: ReturnType<typeof createCoach> | undefined;
+    const follower = createFollower();
+    scene.current = { people: [], time: 0, follower };
+    let announced = false;
+    let areaOf: ReturnType<typeof createArea> | undefined;
+    let locked = false;
     let lastFramed = -Infinity, lastAsked = -Infinity;
     let lastPlayed = -1, lastMoved = performance.now();
-    let lastSample = 0, lastLive = 0, lastPicture = 0, sampled = 0;
+    let nextSample = 0, lastLive = 0, lastPicture = 0, sampled = 0;
     clock.current = { start: null, end: 0 };
     setPhase({ name: 'loading' });
 
@@ -102,14 +112,24 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
       if (running && source && source.currentTime !== lastPlayed) { lastPlayed = source.currentTime; lastMoved = now; }
       else if (now - lastMoved > STALLED_AFTER) return interrupt('Camera bị điện thoại ngắt giữa chừng.');
       else if (source?.paused) void source.play().catch(() => undefined);
-      if (!source || !canvas || !engine || source.readyState < 2 || now - lastSample < 1000 / SAMPLE_FPS - 4) return;
-      lastSample = now;
+      if (!source || !canvas || !engine || source.readyState < 2 || now < nextSample) return;
+      nextSample = now + 1000 / SAMPLE_FPS - 4;
       const aspect = source.videoWidth / source.videoHeight;
       if (canvas.width !== source.videoWidth) { canvas.width = source.videoWidth; canvas.height = source.videoHeight; }
-      const frame = engine.detect(source, now / 1000, aspect);
+      const body = follower.body();
+      const people = engine.detect(source, now / 1000, aspect, areaOf && body ? areaOf(body) : undefined);
+      // Searching takes longer; leave the phone time for everything else.
+      if (!locked) nextSample = Math.max(nextSample, performance.now() + Math.min(250, performance.now() - now));
+      const frame = follower.follow(people, now / 1000, aspect, locked);
+      const many = follower.many(now / 1000);
+      scene.current = { people, time: now / 1000, follower };
+      setCrowd(!many ? 'none' : follower.chosenByPerson() ? 'chosen' : 'choose');
+      if (many && follower.chosenByPerson() && !announced && !locked) { announced = true; if (voiceOn.current) speak(`Đã chọn người tập. ${exercise.cue}`); }
       const ctx = canvas.getContext('2d')!;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const other of people) if (other !== frame) drawOther(ctx, other.image, aspect);
       if (frame) drawPose(ctx, frame.image, aspect);
+      if (frame && people.length > 1) drawChosen(ctx, frame.image, aspect);
       const problem = framingProblem(frame);
       if (!problem) lastFramed = now;
       const framed = now - lastFramed < 600;
@@ -117,10 +137,23 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
 
       const { start } = clock.current;
       if (start === null) return;
-      if (now < start) { setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) }); return; }
+      if (now < start) {
+        setPhase({ name: 'countdown', left: Math.ceil((start - now) / 1000) });
+        // Nobody raised a hand: the person in the red frame still has to hear how to stand.
+        if (many && !announced && start - now < 6000) { announced = true; if (voiceOn.current) speak(`Vào vị trí. ${exercise.cue}`); }
+        return;
+      }
       if (!coach && !framed && now < start + WAIT_FOR_BODY) {
         setPhase({ name: 'waiting' });
         if (voiceOn.current && problem && now - lastAsked > 4000) { lastAsked = now; speak(problem); }
+        return;
+      }
+      if (!locked) {
+        // From here on only this person counts. In a group the model gets to see just the part of the picture around them.
+        locked = true;
+        if (many) areaOf = createArea(aspect);
+        nextSample = Infinity;
+        engine.setMode('follow').catch(console.error).finally(() => { nextSample = 0; });
         return;
       }
       if (!coach) clock.current.end = now + RECORD_SECONDS * 1000;
@@ -161,7 +194,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
         return;
       }
       try {
-        const loaded = await createEngine('full', (share) => {
+        const loaded = await createEngine('full', 'search', (share) => {
           const percent = Math.round(share * 100);
           if (!stopped) setPhase((p) => (p.name === 'loading' && p.percent !== percent ? { name: 'loading', percent } : p));
         });
@@ -192,11 +225,25 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
     };
   }, [exercise.id, facing]);
 
+  const seconds = crowd === 'choose' ? COUNTDOWN_MANY : COUNTDOWN;
   const begin = () => {
-    const start = performance.now() + COUNTDOWN * 1000;
+    const choosing = crowd === 'choose';
+    const start = performance.now() + seconds * 1000;
     clock.current = { start, end: start + RECORD_SECONDS * 1000 };
     // Speaking inside the tap also unlocks sound on iPhone.
-    if (voice) speak(introduction(exercise));
+    if (voice) speak(choosing ? 'Có nhiều người trong khung hình. Người tập hãy giơ một tay lên cao.' : introduction(exercise));
+  };
+  /** Touching somebody in the picture picks them, until the recording starts. */
+  const pick = (event: MouseEvent<HTMLDivElement>) => {
+    const source = video.current;
+    if (!scene.current || !source?.videoWidth || phase.name === 'recording') return;
+    const box = source.getBoundingClientRect();
+    const scale = Math.min(box.width / source.videoWidth, box.height / source.videoHeight);
+    let x = (event.clientX - box.left - (box.width - source.videoWidth * scale) / 2) / (source.videoHeight * scale);
+    const y = (event.clientY - box.top - (box.height - source.videoHeight * scale) / 2) / (source.videoHeight * scale);
+    if (facing === 'user') x = source.videoWidth / source.videoHeight - x;
+    const { follower, people, time } = scene.current;
+    if (people.length > 1) follower.choose({ x, y }, people, time);
   };
   const stopEarly = () => { clock.current.end = performance.now(); };
   const shown: CriterionResult[] = live?.criteria.filter((c) => c.verdict !== 'unclear') ?? [];
@@ -204,7 +251,7 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
   return (
     <section className="camera">
       <div className="stage">
-        <div className={facing === 'user' ? 'feed mirrored' : 'feed'}>
+        <div className={facing === 'user' ? 'feed mirrored' : 'feed'} onClick={pick}>
           <video ref={video} playsInline muted />
           <canvas ref={overlay} />
         </div>
@@ -219,11 +266,14 @@ export function CameraView({ exercise, startFacing, onDone, onCancel }: {
             {phase.percent !== undefined && <progress value={phase.percent} max={100} />}
           </div>
         )}
+        {crowd !== 'none' && !framing && (phase.name === 'ready' || phase.name === 'countdown') && (
+          <p className="framing" role="status">{crowd === 'chosen' ? 'Đã chọn người trong khung đỏ.' : 'Có nhiều người. Người tập giơ một tay lên cao, hoặc chạm vào người tập.'}</p>
+        )}
         {framing && (phase.name === 'ready' || phase.name === 'countdown' || phase.name === 'waiting') && <p className="framing" role="status">{framing}</p>}
         {phase.name === 'countdown' && <p className="count">{phase.left}</p>}
         <div className="camera-bottom">
           {phase.name === 'ready' && (
-            <button className="button" onClick={begin}>Bắt đầu sau {COUNTDOWN} giây</button>
+            <button className="button" onClick={begin}>Bắt đầu sau {seconds} giây</button>
           )}
           {(phase.name === 'loading' || phase.name === 'ready') && (
             <button onClick={() => setFacing(facing === 'user' ? 'environment' : 'user')}>

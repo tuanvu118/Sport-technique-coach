@@ -1,4 +1,5 @@
-import type { Frame } from '../core/types';
+import { guideTo, pickPerson, type Area } from '../core/people';
+import type { ExerciseId, Frame } from '../core/types';
 import { drawPose } from './draw';
 import type { PoseEngine } from './engine';
 
@@ -37,22 +38,48 @@ export async function loadVideo(file: Blob): Promise<HTMLVideoElement> {
   return video;
 }
 
-/** Same frames every time, whatever the speed of the device. */
+/** Pictures looked at to see whether there is a group, and how often a group is looked at to find who exercises. */
+const PROBES = 6;
+const SEARCH_FPS = 6;
+
+/** The frames of the person who exercises. Same frames every time, whatever the speed of the device. */
 export async function readPoses(
-  video: HTMLVideoElement, engine: PoseEngine, onProgress: (share: number) => void, signal: AbortSignal,
-): Promise<{ frames: Frame[]; seen: number; total: number }> {
+  video: HTMLVideoElement, engine: PoseEngine, id: ExerciseId, onProgress: (share: number) => void, signal: AbortSignal,
+): Promise<{ frames: Frame[]; many: boolean; total: number }> {
   const aspect = video.videoWidth / video.videoHeight;
-  const total = Math.max(1, Math.floor(Math.min(video.duration, MAX_SECONDS) * SAMPLE_FPS));
-  const frames: Frame[] = [];
-  for (let i = 0; i < total; i += 1) {
+  const length = Math.min(video.duration, MAX_SECONDS);
+  const total = Math.max(1, Math.floor(length * SAMPLE_FPS));
+  const look = async (time: number, area?: Area) => {
     signal.throwIfAborted();
-    const time = i / SAMPLE_FPS;
     await seek(video, time);
-    const frame = engine.detect(video, time, aspect);
-    if (frame) frames.push(frame);
-    onProgress((i + 1) / total);
+    return engine.detect(video, time, aspect, area);
+  };
+
+  await engine.setMode('search');
+  let groups = 0;
+  for (let i = 0; i < PROBES; i += 1) if ((await look(((i + 0.5) / PROBES) * length)).length > 1) groups += 1;
+  let guide: ReturnType<typeof guideTo> | undefined;
+  if (groups >= 2) {
+    const found: Frame[][] = [];
+    const count = Math.max(1, Math.floor(length * SEARCH_FPS));
+    for (let i = 0; i < count; i += 1) {
+      found.push(await look(i / SEARCH_FPS));
+      onProgress((0.5 * (i + 1)) / count);
+    }
+    const { frames } = pickPerson(found, id);
+    if (frames.length) guide = guideTo(frames, aspect);
   }
-  return { frames, seen: frames.length, total };
+  await engine.setMode('follow');
+  const samples: Frame[][] = [];
+  for (let i = 0; i < total; i += 1) {
+    const time = i / SAMPLE_FPS;
+    const people = await look(time, guide?.area(time));
+    const one = guide?.find(people, time);
+    samples.push(guide ? (one ? [one] : []) : people);
+    onProgress(guide ? 0.5 + (0.5 * (i + 1)) / total : (i + 1) / total);
+  }
+  const { frames, many } = pickPerson(samples, id);
+  return { frames, many: many || !!guide, total };
 }
 
 export function snapshot(source: HTMLVideoElement, frame: Frame | undefined, maxSize = 720): string {

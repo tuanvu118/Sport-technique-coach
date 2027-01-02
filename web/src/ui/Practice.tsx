@@ -51,15 +51,16 @@ export function Practice({ exercise }: { exercise: Exercise }) {
     let video: HTMLVideoElement | undefined;
     try {
       video = await loadVideo(file);
-      const engine = await createEngine('heavy', (share) => { if (!controller.signal.aborted) setState({ step: 'loading', share }); });
-      let frames: Frame[], seen: number, total: number;
+      const engine = await createEngine('heavy', 'search', (share) => { if (!controller.signal.aborted) setState({ step: 'loading', share }); });
+      let frames: Frame[], many: boolean, total: number;
       try {
-        ({ frames, seen, total } = await readPoses(video, engine, (share) => setState({ step: 'reading', share }), controller.signal));
+        ({ frames, many, total } = await readPoses(video, engine, exercise.id, (share) => setState({ step: 'reading', share }), controller.signal));
       } finally {
         engine.close();
       }
       const result = analyze(frames, exercise.id);
-      if (seen * 2 < total && result.status === 'ok') {
+      if (many && result.status === 'ok') result.reason = 'Trong video có nhiều người. Kết quả tính cho người được vẽ khung xương trong ảnh.';
+      if (frames.length * 2 < total && result.status === 'ok') {
         Object.assign(result, {
           status: 'insufficient', score: null,
           reason: 'Hơn nửa video không thấy người tập. Cắt bớt video hoặc quay lại với toàn thân trong khung hình.',
